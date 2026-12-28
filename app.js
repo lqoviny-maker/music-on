@@ -13,6 +13,10 @@
   let repeat = 'off';       // off | all | one
   let favOnly = false;
   let editingId = null;
+  let playlists = [];       // { id, name, trackIds, createdAt }
+  let plays = [];           // 再生の記録 { trackId, fileName, title, at }
+  let source = 'all';       // 今の再生元（'all'・'filter'・プレイリストの id）
+  let openPlaylistId = null;
   let seeking = false;
   let loadSeq = 0;
   let skipCount = 0;
@@ -28,12 +32,22 @@
 
   function openDB() {
     return new Promise((resolve, reject) => {
-      const req = indexedDB.open('musicon', 1);
-      req.onupgradeneeded = () => {
-        req.result.createObjectStore('tracks', { keyPath: 'id' });
-        req.result.createObjectStore('files');
+      const req = indexedDB.open('musicon', 2);
+      req.onupgradeneeded = (e) => {
+        if (e.oldVersion < 1) {
+          req.result.createObjectStore('tracks', { keyPath: 'id' });
+          req.result.createObjectStore('files');
+        }
+        if (e.oldVersion < 2) {
+          req.result.createObjectStore('playlists', { keyPath: 'id' });
+          req.result.createObjectStore('plays', { autoIncrement: true });
+        }
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onblocked = () => toast('ほかの画面で開いているミュージックオンを閉じてください');
+      req.onsuccess = () => {
+        req.result.onversionchange = () => req.result.close();
+        resolve(req.result);
+      };
       req.onerror = () => reject(req.error);
     });
   }
@@ -47,6 +61,7 @@
   }
   const putMeta = (t) => run(['tracks'], 'readwrite', (s) => s.put(t));
   const putTrack = (t, blob) => run(['tracks', 'files'], 'readwrite', (m, f) => { m.put(t); f.put(blob, t.id); });
+  const putPlaylist = (p) => run(['playlists'], 'readwrite', (s) => s.put(p));
   const purge = (id) => run(['tracks', 'files'], 'readwrite', (m, f) => { m.delete(id); f.delete(id); });
 
   /* ---------- 表示 ---------- */
@@ -90,7 +105,17 @@
     return alive().filter((t) => (!favOnly || t.fav) && (!q || t.title.toLowerCase().includes(q)));
   }
 
+  function trackButton(t, onclick) {
+    const main = el('button', 'row__main');
+    main.type = 'button';
+    main.append(el('span', 'row__title', t.title),
+      el('span', 'row__sub', (t.duration ? fmtTime(t.duration) + '・' : '') + fmtSize(t.size)));
+    main.onclick = onclick;
+    return main;
+  }
+
   function renderTracks() {
+    renderPlaylists(); renderRanking();
     const all = alive(), list = visible();
     $('summary').textContent = all.length ? `${all.length}曲・${fmtSize(all.reduce((n, t) => n + t.size, 0))}` : '';
     $('filterRow').hidden = !all.length;
@@ -100,15 +125,10 @@
       : '「ファイル」アプリなどにあるMP3・M4A・WAV・CAFを追加すると、通信なしで再生できます。';
     $('trackList').replaceChildren(...list.map((t) => {
       const li = el('li', 'row' + (t.id === currentId ? ' is-current' : ''));
-      const main = el('button', 'row__main');
-      main.type = 'button';
-      main.append(el('span', 'row__title', t.title),
-        el('span', 'row__sub', (t.duration ? fmtTime(t.duration) + '・' : '') + fmtSize(t.size)));
-      main.onclick = () => {
-        if (t.id === currentId) return toggle();
-        buildQueue(visible().map((v) => v.id), t.id);
-        load(t.id, true);
-      };
+      const main = trackButton(t, () => {
+        const shown = visible();
+        playFrom(shown.map((v) => v.id), t.id, shown.length === alive().length ? 'all' : 'filter');
+      });
       const fav = rowButton(t.fav ? '★' : '☆', `${t.title}をお気に入り`, async () => {
         t.fav = !t.fav;
         renderTracks();
@@ -142,7 +162,7 @@
     $('timeNow').textContent = fmtTime(pos);
     $('timeAll').textContent = fmtTime(d);
   }
-  const saveState = () => writeJSON(STATE_KEY, { currentId, shuffle, repeat, time: audio.currentTime || 0 });
+  const saveState = () => writeJSON(STATE_KEY, { currentId, shuffle, repeat, source, time: audio.currentTime || 0 });
 
   /* ---------- 再生 ---------- */
   function buildQueue(ids, firstId) {
@@ -155,6 +175,17 @@
       if (firstId) queue = [firstId, ...queue.filter((id) => id !== firstId)];
     }
   }
+  function playFrom(ids, id, from) {
+    const same = id === currentId;
+    if (same && source === from) return toggle();
+    source = from;
+    buildQueue(ids, id);
+    if (!same) return load(id, true);
+    if (audio.paused) start();     // 同じ曲なら途中のまま、続く曲順だけを切り替える
+    saveState(); preloadNext();
+  }
+  const playlistById = (id) => playlists.find((p) => p.id === id);
+  const playlistTracks = (p) => p.trackIds.map(byId).filter(Boolean);
   function neighbour(step, wrap) {
     const ids = queue.filter(byId);
     if (!ids.length) return null;
@@ -186,6 +217,7 @@
       const url = urls.get(id) || await urlFor(id);
       if (seq !== loadSeq) return;
       currentId = id;
+      heard = 0; lastTime = 0; counted = false;
       audio.src = url;
       if (time) audio.addEventListener('loadedmetadata', () => { if (seq === loadSeq) audio.currentTime = time; }, { once: true });
       if (play) start();
@@ -220,11 +252,35 @@
     saveState();
   }
 
+  /* ---------- 再生数 ---------- */
+  let heard = 0, lastTime = 0, counted = false;
+  function countPlay() {
+    const now = audio.currentTime, step = now - lastTime;
+    lastTime = now;
+    if (step > 0) heard += step;
+    const t = byId(currentId);
+    if (counted || !t) return;
+    const length = Number.isFinite(audio.duration) ? audio.duration : t.duration;
+    if (heard < (length ? Math.min(30, length / 2) : 30)) return;
+    counted = true;
+    const play = { trackId: t.id, fileName: t.fileName, title: t.title, at: Date.now() };
+    plays.push(play);
+    renderRanking();
+    run(['plays'], 'readwrite', (s) => s.add(play)).catch(() => {});
+  }
+  audio.onseeking = () => { lastTime = audio.currentTime; };   // 早送りした分は数えない
+
   audio.onplay = audio.onpause = () => { renderPlayer(); saveState(); };
   audio.onplaying = () => { skipCount = 0; setMediaButtons(); };
-  audio.ontimeupdate = audio.onloadedmetadata = renderTime;
+  audio.ontimeupdate = () => { countPlay(); renderTime(); };
+  audio.onloadedmetadata = renderTime;
   audio.onended = () => {
-    if (repeat === 'one') { audio.currentTime = 0; return start(); }
+    countPlay();
+    if (repeat === 'one') {
+      heard = 0; lastTime = 0; counted = false;
+      audio.currentTime = 0;
+      return start();
+    }
     const id = neighbour(1, repeat === 'all');
     if (id) load(id, true); else renderPlayer();
   };
@@ -241,7 +297,8 @@
   $('shuffleBtn').onclick = () => {
     shuffle = !shuffle;
     const inQueue = new Set(queue);
-    buildQueue(alive().map((t) => t.id).filter((id) => inQueue.has(id)), currentId);
+    const order = playlistById(source)?.trackIds || alive().map((t) => t.id);
+    buildQueue(order.filter((id) => inQueue.has(id)), currentId);
     renderPlayer(); saveState(); preloadNext();
   };
   $('repeatBtn').onclick = () => {
@@ -416,7 +473,7 @@
       try {
         await putTrack(t, blob);
         tracks.push(t);
-        if (queue.length) queue.push(t.id);
+        if (queue.length && source === 'all') queue.push(t.id);
         added++;
         renderTracks();
       } catch (err) {
@@ -440,6 +497,9 @@
   function openEdit(t) {
     editingId = t.id;
     $('editTitle').value = t.title;
+    $('editPlaylists').replaceChildren(...(playlists.length
+      ? playlists.map((p) => checkRow(p.id, p.name, p.trackIds.includes(t.id)))
+      : [el('p', 'caption', '「プレイリスト」のタブで作ると、ここで選べます。')]));
     $('editSheet').showModal();
   }
   $('editCancel').onclick = () => $('editSheet').close();
@@ -447,8 +507,14 @@
     const t = byId(editingId), title = $('editTitle').value.trim();
     if (!t || !title) return;
     t.title = title;
+    const chosen = checkedIds('editPlaylists');
+    const changed = playlists.filter((p) => p.trackIds.includes(t.id) !== chosen.includes(p.id));
+    for (const p of changed) {
+      p.trackIds = chosen.includes(p.id) ? [...p.trackIds, t.id] : p.trackIds.filter((id) => id !== t.id);
+      syncQueue(p);
+    }
     renderTracks(); renderPlayer();
-    try { await putMeta(t); } catch { toast('保存できませんでした'); }
+    try { await putMeta(t); await Promise.all(changed.map(putPlaylist)); } catch { toast('保存できませんでした'); }
   };
   $('editDelete').onclick = async () => {
     $('editSheet').close();
@@ -475,6 +541,179 @@
     $('favFilter').setAttribute('aria-pressed', String(favOnly));
     renderTracks();
   };
+
+  /* ---------- プレイリスト ---------- */
+  function checkRow(value, text, checked) {
+    const label = el('label', 'check'), box = el('input');
+    box.type = 'checkbox'; box.value = value; box.checked = checked;
+    label.append(box, el('span', '', text));
+    return label;
+  }
+  const checkedIds = (id) => [...$(id).querySelectorAll('input:checked')].map((b) => b.value);
+  async function savePlaylist(p) {
+    renderPlaylists();
+    try { await putPlaylist(p); } catch { toast('保存できませんでした'); }
+  }
+  // 再生中のプレイリストを変えたら、続く曲順にもすぐ反映する
+  function syncQueue(p) {
+    if (source !== p.id) return;
+    queue = queue.filter((id) => id === currentId || p.trackIds.includes(id));
+    queue.push(...p.trackIds.filter((id) => !queue.includes(id)));
+    preloadNext();
+  }
+  function renderPlaylists() {
+    const open = playlistById(openPlaylistId);
+    $('playlistHome').hidden = !!open;
+    $('playlistDetail').hidden = !open;
+    if (open) {
+      const list = playlistTracks(open);
+      $('playlistTitle').textContent = open.name;
+      $('playlistPlay').disabled = !list.length;
+      $('emptyPlaylist').hidden = list.length > 0;
+      $('playlistTracks').replaceChildren(...list.map((t) => {
+        const li = el('li', 'row' + (t.id === currentId ? ' is-current' : ''));
+        li.append(trackButton(t, () => playFrom(playlistTracks(open).map((x) => x.id), t.id, open.id)),
+          rowButton('外す', `${t.title}をこのプレイリストから外す`, () => {
+            const before = open.trackIds;
+            open.trackIds = before.filter((id) => id !== t.id);
+            syncQueue(open); savePlaylist(open);
+            toast('外しました', () => { open.trackIds = before; syncQueue(open); savePlaylist(open); });
+          }, true));
+        return li;
+      }));
+      return;
+    }
+    $('emptyPlaylists').hidden = playlists.length > 0;
+    $('playlistList').replaceChildren(...playlists.map((p) => {
+      const list = playlistTracks(p), li = el('li', 'row'), main = el('button', 'row__main');
+      main.type = 'button';
+      main.append(el('span', 'row__title', p.name),
+        el('span', 'row__sub', `${list.length}曲・${fmtTime(list.reduce((n, t) => n + (t.duration || 0), 0))}`));
+      main.onclick = () => { openPlaylistId = p.id; renderPlaylists(); };
+      li.append(main);
+      return li;
+    }));
+  }
+  $('playlistForm').onsubmit = (e) => {
+    e.preventDefault();
+    const name = $('playlistName').value.trim();
+    if (!name) return;
+    const p = { id: `p${Date.now()}`, name, trackIds: [], createdAt: Date.now() };
+    playlists.push(p);
+    openPlaylistId = p.id;
+    e.target.reset();
+    $('playlistName').blur();
+    savePlaylist(p);
+  };
+  $('playlistBack').onclick = () => { openPlaylistId = null; renderPlaylists(); };
+  $('playlistPlay').onclick = () => {
+    const p = playlistById(openPlaylistId), ids = playlistTracks(p).map((t) => t.id);
+    source = p.id;
+    buildQueue(ids);
+    load(queue[0], true);
+  };
+  $('playlistPick').onclick = () => {
+    const p = playlistById(openPlaylistId);
+    if (!alive().length) return toast('先に「曲」のタブで音声ファイルを追加してください');
+    $('pickHead').textContent = `「${p.name}」に入れる曲`;
+    $('pickSearch').value = '';
+    $('pickList').replaceChildren(...alive().map((t) => checkRow(t.id, t.title, p.trackIds.includes(t.id))));
+    $('pickSheet').showModal();
+    $('pickList').scrollTop = 0;
+  };
+  $('pickSearch').oninput = () => {
+    const q = $('pickSearch').value.trim().toLowerCase();
+    for (const row of $('pickList').children) row.hidden = !row.textContent.toLowerCase().includes(q);
+  };
+  $('pickSearch').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('pickSearch').blur(); } };
+  $('pickCancel').onclick = () => $('pickSheet').close();
+  $('pickForm').onsubmit = () => {
+    const p = playlistById(openPlaylistId), chosen = checkedIds('pickList');
+    p.trackIds = [...p.trackIds.filter((id) => chosen.includes(id)), ...chosen.filter((id) => !p.trackIds.includes(id))];
+    syncQueue(p); savePlaylist(p);
+  };
+  $('playlistMenu').onclick = () => {
+    $('renameInput').value = playlistById(openPlaylistId).name;
+    $('playlistSheet').showModal();
+  };
+  $('renameCancel').onclick = () => $('playlistSheet').close();
+  $('renameForm').onsubmit = () => {
+    const p = playlistById(openPlaylistId), name = $('renameInput').value.trim();
+    if (!name) return;
+    p.name = name;
+    savePlaylist(p);
+  };
+  $('playlistDelete').onclick = async () => {
+    $('playlistSheet').close();
+    const p = playlistById(openPlaylistId), at = playlists.indexOf(p);
+    playlists.splice(at, 1);
+    openPlaylistId = null;
+    if (source === p.id) source = 'filter';   // 再生中の曲順はそのまま続ける
+    renderPlaylists();
+    try {
+      await run(['playlists'], 'readwrite', (s) => s.delete(p.id));
+      toast('プレイリストを削除しました（曲は残っています）', () => { playlists.splice(at, 0, p); savePlaylist(p); });
+    } catch { playlists.splice(at, 0, p); renderPlaylists(); toast('削除できませんでした'); }
+  };
+
+  /* ---------- ランキング ---------- */
+  let period = 'week', periodBack = 0;   // periodBack: 何期間さかのぼるか
+  function periodRange(back) {
+    const n = new Date(), y = n.getFullYear(), m = n.getMonth();
+    if (period === 'year') return [new Date(y - back, 0, 1), new Date(y - back + 1, 0, 1)];
+    if (period === 'month') return [new Date(y, m - back, 1), new Date(y, m - back + 1, 1)];
+    const monday = n.getDate() - (n.getDay() + 6) % 7 - back * 7;
+    return [new Date(y, m, monday), new Date(y, m, monday + 7)];
+  }
+  function periodLabel([from, to]) {
+    if (period === 'year') return `${from.getFullYear()}年`;
+    if (period === 'month') return `${from.getFullYear()}年${from.getMonth() + 1}月`;
+    const last = new Date(to.getFullYear(), to.getMonth(), to.getDate() - 1);
+    const day = (d) => `${d.getMonth() + 1}/${d.getDate()}`;
+    return `${from.getFullYear()}年 ${day(from)}〜${day(last)}`;
+  }
+  function ranking([from, to]) {
+    const byFile = new Map(alive().map((t) => [t.fileName, t])), map = new Map();
+    for (const p of plays) {
+      if (p.at < from || p.at >= to) continue;
+      const t = byId(p.trackId) || byFile.get(p.fileName);   // 削除後に入れ直した曲は同じ曲として数える
+      const key = t ? t.id : p.fileName;
+      const r = map.get(key) || { track: t, title: t ? t.title : p.title, count: 0, last: 0 };
+      r.count++; r.last = Math.max(r.last, p.at);
+      map.set(key, r);
+    }
+    const top = [...map.values()].sort((a, b) => b.count - a.count || b.last - a.last);
+    top.forEach((r, i) => { r.rank = i && top[i - 1].count === r.count ? top[i - 1].rank : i + 1; });
+    return top.slice(0, 10);
+  }
+  function renderRanking() {
+    if ($('viewRanking').hidden) return;
+    const range = periodRange(periodBack), top = ranking(range);
+    $('rankLabel').textContent = periodLabel(range);
+    $('rankNext').disabled = periodBack === 0;
+    $('rankPrev').disabled = !plays.some((p) => p.at < range[0]);
+    $('emptyRank').hidden = top.length > 0;
+    const ids = top.filter((r) => r.track).map((r) => r.track.id);
+    $('rankList').replaceChildren(...top.map((r) => {
+      const li = el('li', 'row' + (r.track && r.track.id === currentId ? ' is-current' : ''));
+      const main = r.track ? trackButton(r.track, () => playFrom(ids, r.track.id, 'ranking')) : el('button', 'row__main');
+      if (!r.track) {
+        main.disabled = true;
+        main.append(el('span', 'row__title', r.title), el('span', 'row__sub', '削除済み'));
+      }
+      li.append(el('span', 'row__rank', r.rank), main, el('span', 'row__count', `${r.count}回`));
+      return li;
+    }));
+  }
+  for (const b of document.querySelectorAll('[data-period]')) {
+    b.onclick = () => {
+      period = b.dataset.period; periodBack = 0;
+      for (const o of document.querySelectorAll('[data-period]')) o.setAttribute('aria-pressed', String(o === b));
+      renderRanking();
+    };
+  }
+  $('rankPrev').onclick = () => { periodBack++; renderRanking(); };
+  $('rankNext').onclick = () => { periodBack--; renderRanking(); };
 
   /* ---------- YouTubeリンク（公式の埋め込み再生） ---------- */
   function videoId(text) {
@@ -532,13 +771,16 @@
   };
 
   function showTab(name) {
-    for (const n of ['Library', 'Links']) {
+    for (const n of ['Library', 'Playlists', 'Ranking', 'Links']) {
       $('view' + n).hidden = n !== name;
       $('tab' + n).setAttribute('aria-selected', String(n === name));
     }
     if (name !== 'Links') closeVideo();
+    renderRanking();
   }
   $('tabLibrary').onclick = () => showTab('Library');
+  $('tabPlaylists').onclick = () => { openPlaylistId = null; renderPlaylists(); showTab('Playlists'); };
+  $('tabRanking').onclick = () => showTab('Ranking');
   $('tabLinks').onclick = () => showTab('Links');
 
   /* ---------- 起動 ---------- */
@@ -551,6 +793,8 @@
       db = await openDB();
       const all = await run(['tracks'], 'readonly', (s) => s.getAll());
       for (const t of all.filter((x) => x.deleted)) purge(t.id).catch(() => {});
+      playlists = (await run(['playlists'], 'readonly', (s) => s.getAll())).sort((a, b) => a.createdAt - b.createdAt);
+      plays = await run(['plays'], 'readonly', (s) => s.getAll());
       tracks = all.filter((x) => !x.deleted).sort((a, b) => a.addedAt - b.addedAt);
     } catch {
       $('addBtn').disabled = true;
@@ -561,7 +805,9 @@
     repeat = ['off', 'all', 'one'].includes(st.repeat) ? st.repeat : 'off';
     renderTracks();
     if (byId(st.currentId)) {
-      buildQueue(tracks.map((t) => t.id), st.currentId);
+      const from = playlistById(st.source);
+      source = from && from.trackIds.includes(st.currentId) ? from.id : 'all';
+      buildQueue(source === 'all' ? tracks.map((t) => t.id) : from.trackIds, st.currentId);
       await load(st.currentId, false, st.time);
     }
     renderPlayer();

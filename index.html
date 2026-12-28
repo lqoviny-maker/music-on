@@ -23,7 +23,9 @@
 
     <div class="tabs" role="tablist">
       <button type="button" role="tab" id="tabLibrary" aria-selected="true" aria-controls="viewLibrary">曲</button>
-      <button type="button" role="tab" id="tabLinks" aria-selected="false" aria-controls="viewLinks">YouTubeリンク</button>
+      <button type="button" role="tab" id="tabPlaylists" aria-selected="false" aria-controls="viewPlaylists">プレイリスト</button>
+      <button type="button" role="tab" id="tabRanking" aria-selected="false" aria-controls="viewRanking">ランキング</button>
+      <button type="button" role="tab" id="tabLinks" aria-selected="false" aria-controls="viewLinks">YouTube</button>
     </div>
 
     <section id="viewLibrary" role="tabpanel" aria-labelledby="tabLibrary">
@@ -36,6 +38,46 @@
       </div>
       <ul class="list" id="trackList"></ul>
       <p class="empty" id="emptyTracks"></p>
+    </section>
+
+    <section id="viewPlaylists" role="tabpanel" aria-labelledby="tabPlaylists" hidden>
+      <div id="playlistHome">
+        <form class="filter" id="playlistForm">
+          <input type="text" class="input" id="playlistName" placeholder="新しいプレイリスト名" aria-label="新しいプレイリスト名" required>
+          <button type="submit" class="btn btn--primary">作成</button>
+        </form>
+        <ul class="list" id="playlistList"></ul>
+        <p class="empty" id="emptyPlaylists">プレイリストを作ると、曲を自由に分けられます。同じ曲を何か所にでも入れられます。</p>
+      </div>
+      <div id="playlistDetail" hidden>
+        <div class="bar">
+          <button type="button" class="row__btn" id="playlistBack" aria-label="プレイリスト一覧に戻る">‹</button>
+          <h2 id="playlistTitle"></h2>
+          <button type="button" class="row__btn" id="playlistMenu" aria-label="名前の変更と削除">…</button>
+        </div>
+        <div class="filter">
+          <button type="button" class="btn btn--primary btn--grow" id="playlistPlay">再生</button>
+          <button type="button" class="btn btn--grow" id="playlistPick">曲を選ぶ</button>
+        </div>
+        <ul class="list" id="playlistTracks"></ul>
+        <p class="empty" id="emptyPlaylist">「曲を選ぶ」から、まとめて入れられます。</p>
+      </div>
+    </section>
+
+    <section id="viewRanking" role="tabpanel" aria-labelledby="tabRanking" hidden>
+      <div class="segment" role="group" aria-label="期間">
+        <button type="button" data-period="week" aria-pressed="true">週</button>
+        <button type="button" data-period="month" aria-pressed="false">月</button>
+        <button type="button" data-period="year" aria-pressed="false">年</button>
+      </div>
+      <div class="bar">
+        <button type="button" class="row__btn" id="rankPrev" aria-label="前の期間">‹</button>
+        <h2 id="rankLabel" aria-live="polite"></h2>
+        <button type="button" class="row__btn" id="rankNext" aria-label="次の期間">›</button>
+      </div>
+      <ol class="list" id="rankList"></ol>
+      <p class="empty" id="emptyRank">この期間の再生はありません。</p>
+      <p class="caption note">30秒以上（1分より短い曲は半分以上）聴くと、1回と数えます。</p>
     </section>
 
     <section id="viewLinks" role="tabpanel" aria-labelledby="tabLinks" hidden>
@@ -82,11 +124,33 @@
 
   <dialog class="sheet" id="editSheet">
     <form method="dialog" class="stack" id="editForm">
-      <label for="editTitle">曲名を変更</label>
+      <label for="editTitle">曲名</label>
       <input type="text" class="input" id="editTitle" required>
+      <p class="sheet__head">入れるプレイリスト</p>
+      <div class="checks" id="editPlaylists"></div>
       <button type="submit" class="btn btn--primary btn--full" value="save">保存</button>
       <button type="button" class="btn btn--danger btn--full" id="editDelete">この曲を削除</button>
       <button type="button" class="btn btn--full" id="editCancel">閉じる</button>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="pickSheet">
+    <form method="dialog" class="stack" id="pickForm">
+      <p class="sheet__head" id="pickHead"></p>
+      <input type="search" class="input" id="pickSearch" placeholder="曲名で検索" aria-label="曲名で検索">
+      <div class="checks" id="pickList"></div>
+      <button type="submit" class="btn btn--primary btn--full">保存</button>
+      <button type="button" class="btn btn--full" id="pickCancel">閉じる</button>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="playlistSheet">
+    <form method="dialog" class="stack" id="renameForm">
+      <label for="renameInput">プレイリスト名</label>
+      <input type="text" class="input" id="renameInput" required>
+      <button type="submit" class="btn btn--primary btn--full">保存</button>
+      <button type="button" class="btn btn--danger btn--full" id="playlistDelete">このプレイリストを削除</button>
+      <button type="button" class="btn btn--full" id="renameCancel">閉じる</button>
     </form>
   </dialog>
 
