@@ -120,6 +120,29 @@
     const at = 10 + (v.getUint8(6) << 21 | v.getUint8(7) << 14 | v.getUint8(8) << 7 | v.getUint8(9));
     return tag(await read(blob, at, at + 4), 0) === 'fLaC' ? at : -1;
   }
+  // M4Aの見出しから長さを読む（再生部品を使わずに調べる）
+  async function m4aInfo(blob) {
+    for (let p = 0; p + 16 <= blob.size;) {
+      const h = await read(blob, p, p + 16);
+      let size = h.getUint32(0);
+      if (size === 1) size = Number(h.getBigUint64(8));
+      if (size === 0) size = blob.size - p;
+      if (size < 8) break;
+      if (tag(h, 4) !== 'moov') { p += size; continue; }
+      const v = await read(blob, p, Math.min(p + size, p + 8e6)), out = {};
+      const find = (name) => { const c = [...name].map((x) => x.charCodeAt(0)), b = new Uint8Array(v.buffer); for (let i = 8; i < b.length - 32; i++) if (b[i] === c[0] && b[i + 1] === c[1] && b[i + 2] === c[2] && b[i + 3] === c[3]) return i; return -1; };
+      const m = find('mvhd');
+      if (m > 0) {
+        const long = v.getUint8(m + 4) === 1, scale = v.getUint32(m + (long ? 24 : 16));
+        const length = long ? Number(v.getBigUint64(m + 28)) : v.getUint32(m + 20);
+        if (scale && length && length !== 0xFFFFFFFF) out.duration = length / scale;
+      }
+      const d = find('stsd');
+      if (d > 0 && tag(v, d + 16) === 'alac') Object.assign(out, { label: 'ALAC', lossless: true });
+      return out;
+    }
+    return {};
+  }
   // 音質の表示用。FLACとWAVはファイルに書かれた値をそのまま読む
   async function quality(blob) {
     const at = await flacStart(blob);
@@ -135,7 +158,7 @@
         if (tag(v, p) === 'fmt ') return { label: `WAV ${v.getUint16(p + 22, true)}bit/${khz(v.getUint32(p + 12, true))}`, lossless: true, type: TYPES.wav, duration: blob.size / v.getUint32(p + 16, true) };
       }
     }
-    if (tag(v, 4) === 'ftyp') return { label: 'M4A', type: TYPES.m4a };
+    if (tag(v, 4) === 'ftyp') return { label: 'M4A', type: TYPES.m4a, ...await m4aInfo(blob).catch(() => ({})) };
     if (tag(v, 0) === 'caff') return { label: 'CAF', type: TYPES.caf };
     if (tag(v, 0).startsWith('ID3') || (v.byteLength > 1 && v.getUint8(0) === 255 && (v.getUint8(1) & 0xE6) > 0xE0)) return { label: 'MP3', type: TYPES.mp3 };
     if (v.byteLength > 1 && v.getUint8(0) === 255 && (v.getUint8(1) & 0xF6) === 0xF0) return { label: 'AAC', type: TYPES.aac };
@@ -144,6 +167,10 @@
 
   // 保存する形にする。拡張子ではなく中身で形式を見分け、CAFは再生しやすい入れ物に移す
   async function prepare(file, probe) {
+    // 最初に中身を全部読み込む。元のファイルを参照したままだと、まとめて追加したときに読めなくなることがある
+    const bytes = await file.arrayBuffer();
+    if (!bytes.byteLength) throw new DOMException('中身が空です', 'EmptyFile');
+    file = new File([bytes], file.name, { type: file.type });
     let blob = file, start = await flacStart(file);
     let q = await quality(file);
     if (q.label === 'CAF') {
@@ -152,7 +179,8 @@
     }
     if (start > 0 || (q.type && blob.type !== q.type)) blob = blob.slice(Math.max(start, 0), blob.size, q.type);
     else if (!q.type && !blob.type && TYPES[extOf(file.name)]) blob = blob.slice(0, blob.size, TYPES[extOf(file.name)]);
-    const info = await probe(blob);
+    // 長さが分かっていれば再生部品は使わない（たくさん使うと、iPhoneでは再生そのものができなくなる）
+    const info = q.type && q.duration ? { ok: true, duration: q.duration } : await probe(blob);
     // 端末が一時的に確認を断ることがあるので、中身が正しい形式と分かっていれば追加する
     const known = !!q.type && (q.label !== 'CAF' || !!new Audio().canPlayType(TYPES.caf));
     return { blob, q, ok: info.ok || known, duration: info.duration || q.duration || 0 };

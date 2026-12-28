@@ -5,7 +5,7 @@
   const audio = $('audio');
   const LINKS_KEY = 'musicon_links';
   const STATE_KEY = 'musicon_state';
-  const VERSION = 12;       // sw.js の番号とそろえる
+  const VERSION = 13;       // sw.js の番号とそろえる
   const BACKUP_KEY = 'musicon_backup';
 
   let db;
@@ -78,15 +78,22 @@
     });
   }
   const putMeta = (t) => run(['tracks'], 'readwrite', (s) => s.put(t));
+  // 音声は中身のデータそのものとして保存し、読み戻して確かめる。
+  // 曲の情報とは別々に保存する（同時だと、Safariでは断られたときに処理が止まったままになる）
   async function putTrack(t, blob) {
-    // 音声だけを先に保存する（曲の情報と同時だと、Safariでは断られたときに処理が止まったままになる）
-    const put = (body) => run(['files'], 'readwrite', (f) => f.put(body, t.id));
-    try { await put(blob); } catch (e) {
-      if (e?.name === 'QuotaExceededError') throw e;
-      // ファイルのままの保存を断るiPhoneがあるので、中身のデータとして保存し直す
-      await put({ type: blob.type, bytes: await blob.arrayBuffer() });
-    }
+    const bytes = await blob.arrayBuffer();
+    const put = () => run(['files'], 'readwrite', (f) => f.put({ type: blob.type, bytes }, t.id));
+    await put();
+    if (!await sameFile(t.id, bytes)) { await put(); if (!await sameFile(t.id, bytes)) throw new DOMException('保存した内容が違います', 'VerifyError'); }
+    t.stored = 2;
     await putMeta(t);
+  }
+  async function sameFile(id, bytes) {
+    const f = await run(['files'], 'readonly', (s) => s.get(id));
+    if (f?.bytes?.byteLength !== bytes.byteLength) return false;
+    const a = new Uint8Array(bytes), b = new Uint8Array(f.bytes), step = Math.max(1, a.length >> 12);
+    for (let i = 0; i < a.length; i += step) if (a[i] !== b[i]) return false;
+    return a[a.length - 1] === b[b.length - 1];
   }
   async function getFile(id) {
     const f = await run(['files'], 'readonly', (s) => s.get(id));
@@ -180,6 +187,7 @@
     const main = el('button', 'row__main'), sub = el('span', 'row__sub');
     main.type = 'button';
     if (t.lossless) sub.append(el('span', 'badge', 'ロスレス'), ' ');
+    if (t.broken) { sub.textContent = '読めないため、追加し直してください'; main.append(el('span', 'row__title', t.title), sub); main.onclick = onclick; return main; }
     sub.append([t.quality, t.duration && fmtTime(t.duration)].filter(Boolean).join('・') || fmtSize(t.size));
     main.append(el('span', 'row__title', t.title), sub);
     main.onclick = onclick;
@@ -359,7 +367,7 @@
     saveState(); preloadNext();
   }
   function neighbour(step, wrap) {
-    const ids = queue.filter(byId);
+    const ids = queue.filter((id) => byId(id) && (!byId(id).broken || id === currentId));
     if (!ids.length) return null;
     const i = ids.indexOf(currentId) + step;
     if (i >= 0 && i < ids.length) return ids[i];
@@ -547,15 +555,23 @@
   setMediaButtons();
 
   /* ---------- 曲の追加・編集・削除 ---------- */
-  function probe(file) {   // 再生できるかを確かめ、長さを調べる
+  // 再生できるかを確かめ、長さを調べる。再生部品は1つを使い回し、終わるたびに手放す
+  const tester = new Audio();
+  function probe(file) {
     return new Promise((resolve) => {
-      const a = new Audio(), url = URL.createObjectURL(file);
-      const done = (r) => { clearTimeout(timer); a.onerror = a.onloadedmetadata = null; a.removeAttribute('src'); URL.revokeObjectURL(url); resolve(r); };
+      const url = URL.createObjectURL(file);
+      const done = (r) => {
+        clearTimeout(timer);
+        tester.onerror = tester.onloadedmetadata = null;
+        tester.removeAttribute('src'); tester.load();
+        URL.revokeObjectURL(url);
+        resolve(r);
+      };
       const timer = setTimeout(() => done({ ok: true, duration: 0 }), 3000);
-      a.preload = 'metadata';
-      a.onloadedmetadata = () => done({ ok: true, duration: Number.isFinite(a.duration) ? a.duration : 0 });
-      a.onerror = () => done({ ok: false });
-      a.src = url;
+      tester.preload = 'metadata';
+      tester.onloadedmetadata = () => done({ ok: true, duration: Number.isFinite(tester.duration) ? tester.duration : 0 });
+      tester.onerror = () => done({ ok: false });
+      tester.src = url; tester.load();
     });
   }
   const setAdd = (text, disabled) => { for (const b of $$('.js-add')) { b.textContent = !disabled && b.id === 'pickFiles' ? 'スマホのファイルから追加' : text; b.disabled = disabled; } };
@@ -575,7 +591,7 @@
     let files = [...e.target.files];
     if (!files.length) return;
     if (!db) return toast('保存場所を開けていません。アプリを完全に閉じて、開き直してください');
-    let added = 0, dup = 0, full = false;
+    let added = 0, fixed = 0, dup = 0, full = false;
     const unknown = [], failed = [], fresh = [];
     setAdd('準備中', true);
     files = (await Promise.all(files.map(expand))).flat();
@@ -585,10 +601,21 @@
       if (item.read) {
         try { file = await item.read(); } catch { failed.push(item.name); continue; }
       }
-      if (alive().some((t) => t.fileName === file.name && (t.sourceSize ?? t.size) === file.size)) { dup++; continue; }
+      const same = alive().find((t) => t.fileName === file.name && (t.sourceSize ?? t.size) === file.size);
+      if (same && !same.broken) { dup++; continue; }
       try {
         const { blob, q, ok, duration } = await Formats.prepare(file, probe);
         if (!ok) { unknown.push(file.name); continue; }
+        if (same) {   // 壊れていた曲は、プレイリストやお気に入りを残したまま中身だけ入れ直す
+          Object.assign(same, { broken: false, size: blob.size, duration, quality: q.label, lossless: !!q.lossless });
+          await putTrack(same, blob);
+          const old = urls.get(same.id);
+          if (old) { URL.revokeObjectURL(old); urls.delete(same.id); }
+          if (same.id === currentId) await load(same.id, false);
+          fixed++;
+          render();
+          continue;
+        }
         const t = {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
           title: file.name.replace(/\.[^.]+$/, ''), fileName: file.name,
@@ -611,6 +638,7 @@
     render();
     const msg = [];
     if (added) msg.push(`${added}曲を追加しました`);
+    if (fixed) msg.push(`${fixed}曲を直しました`);
     if (dup) msg.push(`${dup}曲は追加済みです`);
     if (unknown.length) msg.push(`対応していない形式：${unknown[0]}${unknown.length > 1 ? ` ほか${unknown.length - 1}件` : ''}`);
     if (failed.length) msg.push(`読み込みか保存に失敗：${failed[0]}${failed.length > 1 ? ` ほか${failed.length - 1}件` : ''}`);
@@ -978,7 +1006,8 @@
         const same = new Map();   // バックアップ内の曲id -> この端末の曲id
         for (const [i, t] of data.tracks.entries()) {
           b.textContent = `戻しています ${i + 1}/${data.tracks.length}`;
-          const have = byId(t.id) || alive().find((x) => x.fileName === t.fileName && (x.sourceSize ?? x.size) === (t.sourceSize ?? t.size));
+          const found = byId(t.id) || alive().find((x) => x.fileName === t.fileName && (x.sourceSize ?? x.size) === (t.sourceSize ?? t.size));
+          const have = found && !found.broken ? found : null;
           if (have) {
             same.set(t.id, have.id); missing.delete(t.id);
             if (t.fav && !have.fav) { have.fav = true; await putMeta(have); }
@@ -986,9 +1015,10 @@
           }
           const blob = await song(t.id);
           if (!blob) { missing.add(t.id); continue; }
-          const copy = { ...t, deleted: false };
+          const copy = { ...(found || t), size: t.size, broken: false, deleted: false };
+          if (found) same.set(t.id, copy.id);
           await putTrack(copy, blob);
-          tracks = tracks.filter((x) => x.id !== t.id);
+          tracks = tracks.filter((x) => x.id !== copy.id);
           tracks.push(copy);
           missing.delete(t.id);
           added++;
@@ -1089,16 +1119,36 @@
     document.documentElement.style.setProperty('--kb', `${kb > 100 ? kb : 0}px`);
     document.body.classList.toggle('typing', kb > 100);
   });
-  // 以前の版で追加した曲にも、音質の表示を付ける
-  async function fillQuality() {
-    for (const t of alive().filter((x) => x.quality == null)) {
+  // 以前の版で追加した曲を1曲ずつ点検し、読めるものは新しい保存方法に移す。読めないものには印を付ける
+  async function repair() {
+    const old = tracks.filter((t) => t.stored !== 2 && !t.broken);
+    if (!old.length) return;
+    let moved = 0, broken = 0;
+    for (const t of old) {
+      if (t.deleted) continue;
       try {
-        const q = await Formats.quality(await getFile(t.id));
-        t.quality = q.label; t.lossless = !!q.lossless;
-        await putMeta(t);
-      } catch { /* 表示だけなので省く */ }
+        const file = await getFile(t.id), bytes = await file.arrayBuffer();
+        const q = await Formats.quality(new Blob([bytes]));
+        if (!bytes.byteLength || (t.size && bytes.byteLength !== t.size) || (!q.type && t.quality)) throw new Error('broken');
+        t.quality = q.label || t.quality || ''; t.lossless = !!q.lossless;
+        await putTrack(t, new Blob([bytes], { type: q.type || file.type }));
+        if (t.id !== currentId && urls.has(t.id)) { URL.revokeObjectURL(urls.get(t.id)); urls.delete(t.id); }
+        moved++;
+      } catch (e) {
+        if (e?.name === 'QuotaExceededError') break;
+        t.broken = true; broken++;
+        await putMeta(t).catch(() => {});
+      }
+    }
+    const old2 = urls.get(currentId);
+    if (moved && old2 && audio.paused) {   // 開き直さなくても、新しい保存データで再生する
+      const time = audio.currentTime;
+      urls.delete(currentId); URL.revokeObjectURL(old2);
+      await load(currentId, false, time);
     }
     render(); renderPlayer();
+    if (broken) toast(`${broken}曲が読めない状態でした。同じファイルを「曲を追加」から選ぶと直ります`, null, 12000);
+    else toast(`${moved}曲を点検し、保存し直しました`);
   }
   (async () => {
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
@@ -1132,6 +1182,6 @@
       await load(st.currentId, false, st.time);
     }
     renderPlayer();
-    fillQuality();
+    repair();
   })();
 })();
