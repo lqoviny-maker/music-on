@@ -64,6 +64,7 @@ h1 { font-size: 24px; min-width: 0; overflow: hidden; text-overflow: ellipsis; w
 h2 { font-size: 18px; margin-top: var(--s6); }
 svg { display: block; width: 24px; height: 24px; }
 i { font-style: normal; }
+dialog [autofocus] { outline: none; }
 .caption { font-size: 13px; color: var(--text-2); }
 
 .app {
@@ -74,7 +75,7 @@ i { font-style: normal; }
 .header .caption { flex: none; }
 
 /* ドット絵風の枠（四隅が1ドット欠ける） */
-.btn, .input, .folder, .card, .segment, .mini, .sheet, .toast, .video {
+.btn, .input, .card, .segment, .mini, .sheet, .toast, .video {
   border: 0; border-radius: 0; margin: var(--px);
   box-shadow: 0 calc(var(--px) * -1) 0 var(--ink), 0 var(--px) 0 var(--ink), calc(var(--px) * -1) 0 0 var(--ink), var(--px) 0 0 var(--ink);
 }
@@ -85,7 +86,7 @@ i { font-style: normal; }
 .btn--grow { flex: 1; min-width: 0; }
 .btn--full { width: calc(100% - var(--px) * 2); }
 .btn--icon { flex: none; display: grid; place-items: center; width: var(--touch); padding: 0; }
-.btn:active, .icon-btn:active, .card:active, .folder:active { transform: translateY(2px); }
+.btn:active, .icon-btn:active, .card:active { transform: translateY(2px); }
 .btn:disabled { opacity: .45; }
 .btn--icon[aria-pressed="true"] { background: var(--yellow); color: var(--on-bright); }
 
@@ -143,15 +144,31 @@ i { font-style: normal; }
 .video iframe { width: 100%; height: 100%; border: 0; display: block; }
 #linkAdd { margin-top: var(--s4); }
 
-/* 曲の入口 */
-.folders { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s3); }
-.folder { width: calc(100% - var(--px) * 2); min-height: 92px; display: flex; flex-direction: column; justify-content: space-between; padding: var(--s3); text-align: left; color: var(--on-bright); white-space: normal; }
-.folder b { font: 400 15px/1.25 var(--dot); }
-.folder span { font-size: 13px; }
-.folder--all { background: var(--pink-soft); }
-.folder--fav { background: #FFE99A; }
-.folder--none { background: var(--cyan-soft); }
-select.input { background-image: linear-gradient(45deg, transparent 50%, currentColor 0), linear-gradient(-45deg, transparent 50%, currentColor 0); background-position: right 18px center, right 12px center; background-size: 6px 6px; background-repeat: no-repeat; padding-right: 36px; }
+/* 大きな画像付きの一覧 */
+.cover { flex: none; display: grid; place-items: center; width: 72px; height: 72px; background: var(--surface) center / cover no-repeat; color: var(--on-bright); font: 700 30px/1 -apple-system, "Hiragino Sans", sans-serif; overflow: hidden; }
+.cover svg { width: 40px; height: 40px; }
+.cover--round { border-radius: 50%; }
+.cover--fav { background: linear-gradient(135deg, var(--violet), var(--pink)); color: #FFFDF6; }
+.cover--none { background: var(--cyan-soft); }
+.cover--all { background: var(--pink-soft); }
+.cover--hero { width: 112px; height: 112px; font-size: 46px; }
+.big .row__main { display: flex; align-items: center; gap: var(--s4); min-height: 92px; }
+.big .row__text { min-width: 0; }
+.big .row__title { font-size: 17px; }
+.hero { display: flex; align-items: center; gap: var(--s4); margin-bottom: var(--s3); }
+.hero .caption { flex: 1; min-width: 0; }
+.covers { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s2); max-height: 44vh; overflow-y: auto; }
+.covers button { aspect-ratio: 1; padding: 0; border: 0; background: center / cover no-repeat; }
+.covers [aria-pressed="true"] { box-shadow: inset 0 0 0 4px var(--pink); }
+
+/* 選択 */
+.tick { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-right: var(--s3); background: var(--surface); box-shadow: inset 0 0 0 2px var(--ink); color: transparent; }
+.tick svg { width: 20px; height: 20px; }
+.is-picked .tick { background: var(--yellow); color: var(--on-bright); }
+.is-picked { background: var(--surface); }
+.row__main { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.picking .nav, .picking .mini { display: none; }
+.picking .bottom { padding-bottom: env(safe-area-inset-bottom); }
 
 /* 下の操作部 */
 .bottom {
@@ -159,6 +176,15 @@ select.input { background-image: linear-gradient(45deg, transparent 50%, current
   width: 100%; max-width: var(--max); background: var(--canvas); border-top: var(--px) solid var(--ink);
 }
 .dock { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); }
+.dock--two { flex-direction: column; align-items: stretch; }
+.dock__row { display: flex; align-items: center; gap: var(--s2); }
+.dock__row .btn--grow { padding-left: var(--s1); padding-right: var(--s1); }
+.search { position: relative; flex: 1; min-width: 0; }
+.search i { position: absolute; z-index: 1; left: 14px; top: 16px; color: var(--text-2); pointer-events: none; }
+.search svg { width: 20px; height: 20px; }
+.search .input { width: calc(100% - var(--px) * 2); padding-left: 42px; }
+.dock--two .segment { flex: none; }
+.dock--two .segment button { min-height: 44px; font-size: 15px; }
 .segment { flex: 1; display: flex; background: var(--surface); }
 .segment button { flex: 1; min-height: var(--touch); padding: 0; border: 0; background: none; font: 400 18px/1 var(--dot); }
 .segment [aria-pressed="true"] { background: var(--violet); color: #FFF; }

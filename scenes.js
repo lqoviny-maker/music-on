@@ -489,5 +489,16 @@
       label: () => ALL[name]?.[0] || '', name: () => name
     };
   }
-  window.Scenes = { player, choices, names: Object.keys(ALL) };
+  // プレイリストの画像用に、小さく描いた1枚を作る
+  const made = new Map();
+  function thumb(name) {
+    if (!ALL[name]) name = 'highway';
+    if (!made.has(name)) {
+      const c = layer(144, 144), draw = ALL[name][1](144, 144, rnd(name.length * 7919 + name.charCodeAt(0)));
+      draw(c, 12.4);
+      made.set(name, c.canvas.toDataURL());
+    }
+    return made.get(name);
+  }
+  window.Scenes = { thumb, title: (n) => ALL[n][0], player, choices, names: Object.keys(ALL) };
 })();

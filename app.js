@@ -5,7 +5,9 @@
   const audio = $('audio');
   const LINKS_KEY = 'musicon_links';
   const STATE_KEY = 'musicon_state';
-  const VERSION = 13;       // sw.js の番号とそろえる
+  const VERSION = 14;       // sw.js の番号とそろえる
+  const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
+  const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
 
   let db;
@@ -21,6 +23,8 @@
   let source = 'all';       // 今の再生元（all・filter・ranking・daily・daylist・プレイリストの id）
   let tab = 'Library';
   let opened = null;        // 開いている一覧（all・fav・none・artist:名前・daily・daylist・プレイリストの id）
+  let seg = 'playlist';     // 曲の画面で出している一覧（playlist・artist・all）
+  let picked = null;        // 選択中の曲の id（選択していないときは null）
   let importTo = null;      // ファイルから追加した曲を入れるプレイリストの id
   let seeking = false;
   let loadSeq = 0;
@@ -154,8 +158,9 @@
   const plain = (text) => text.normalize('NFKC').toLowerCase().replace(/[\u30a1-\u30f6]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 96)).replace(/\s+/g, '');
   function visible() {
     const q = plain($('searchInput').value);
-    return q ? alive().filter((t) => plain(t.title + ' ' + (t.artist || '')).includes(q)) : [];
+    return q ? alive().filter((t) => matches(t, q)) : [];
   }
+  const matches = (t, q) => !q || plain(t.title + ' ' + (t.artist || '')).includes(q);
   // アーティスト名を曲名から見つける（「A / 曲」「A - 曲」など。何度も出てくる側をアーティストとみなす）
   const nameKey = (text) => plain(text).replace(/[^\p{L}\p{N}]/gu, '');
   function artists() {
@@ -191,6 +196,7 @@
     sub.append([t.quality, t.duration && fmtTime(t.duration)].filter(Boolean).join('・') || fmtSize(t.size));
     main.append(el('span', 'row__title', t.title), sub);
     main.onclick = onclick;
+    holdToPick(main, t.id);
     return main;
   }
   const row = (t) => el('li', 'row' + (t && t.id === currentId ? ' is-current' : ''));
@@ -207,15 +213,23 @@
     $('summary').textContent = all.length ? `${all.length}曲・${fmtSize(all.reduce((n, t) => n + t.size, 0))}` : '';
     const list = opened && listOf(opened);
     if (!list) opened = null;
+    if (picked) for (const id of picked) if (!byId(id)) picked.delete(id);
+    document.body.classList.toggle('picking', !!picked);
     for (const n of ['Mix', 'Library', 'Ranking', 'More']) $('view' + n).hidden = !!opened || n !== tab;
     $('viewDetail').hidden = !opened;
     $('pageTitle').textContent = opened ? list.title : { Mix: 'ミックス', Library: '曲', Ranking: 'ランキング', More: 'その他' }[tab];
     if (opened) renderDetail(list); else ({ Mix: renderMix, Library: renderLibrary, Ranking: renderRanking, More: renderMore })[tab]();
-    const dock = opened ? 'detail' : tab.toLowerCase();
+    if (picked) renderPick();
+    const dock = picked ? 'pick' : opened ? 'detail' : tab.toLowerCase();
     for (const d of $$('[data-dock]')) d.hidden = d.dataset.dock !== dock;
   }
   let backTo = 0;   // 一覧に戻ったときのスクロール位置
-  function openList(key) { backTo = scrollY; opened = key; render(); scrollTo(0, 0); }
+  function openList(key) {
+    if (!opened) backTo = scrollY;
+    opened = key; picked = null;
+    $('detailSearch').value = ''; showFind(false);
+    render(); scrollTo(0, 0);
+  }
   function showTab(name) {
     if (tab !== name) closeVideo();
     tab = name;
@@ -223,51 +237,223 @@
     render();
     scrollTo(0, 0);
   }
-  for (const b of $$('[data-tab]')) b.onclick = () => { opened = null; showTab(b.dataset.tab); };
+  for (const b of $$('[data-tab]')) b.onclick = () => { opened = null; picked = null; showTab(b.dataset.tab); };
 
-  // 曲の画面：全曲を並べず、プレイリストやアーティストの入口を出す。検索したときだけ曲を並べる
-  function folderRow(title, sub, key) {
-    const li = el('li', 'row'), main = el('button', 'row__main');
+  /* ---------- 画像 ---------- */
+  const hash = (text) => [...text].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7);
+  const COLORS = ['#FF9CC4', '#FFD23F', '#35C8F5', '#B79BFF', '#8BE09A', '#FFBE94'];
+  function coverEl(key, title, big) {
+    const artist = key.startsWith('artist:'), c = el('span', 'cover' + (artist ? ' cover--round' : '') + (big ? ' cover--hero' : ''));
+    const p = playlistById(key), chosen = artist ? readJSON(ARTISTS_KEY, {})[key.slice(7)] : p?.cover;
+    const image = chosen?.startsWith('data:image/') ? chosen : chosen ? Scenes.thumb(chosen) : p ? Scenes.thumb(Scenes.names[hash(p.id) % Scenes.names.length]) : null;
+    if (image) c.style.backgroundImage = `url("${image}")`;
+    else if (artist) { c.style.backgroundColor = COLORS[hash(key) % COLORS.length]; c.textContent = [...title][0].toUpperCase(); }
+    else { c.classList.add(`cover--${key}`); c.innerHTML = icon({ fav: 'star', daily: 'daily' }[key] || (key === 'daylist' ? listOf(key).look : 'note')); }
+    return c;
+  }
+  let coverFor = null;   // 画像を選んでいる対象（プレイリストの id か artist:名前）
+  function openCover(key) {
+    coverFor = key;
+    const now = key.startsWith('artist:') ? readJSON(ARTISTS_KEY, {})[key.slice(7)] : playlistById(key).cover;
+    $('coverList').replaceChildren(...Scenes.names.map((n) => {
+      const b = el('button');
+      b.type = 'button';
+      b.setAttribute('aria-label', Scenes.title(n)); b.setAttribute('aria-pressed', String(n === now));
+      b.style.backgroundImage = `url("${Scenes.thumb(n)}")`;
+      b.onclick = () => setCover(n);
+      return b;
+    }));
+    $('coverSheet').showModal();
+  }
+  function setCover(value) {
+    $('coverSheet').close();
+    if (!coverFor.startsWith('artist:')) { const p = playlistById(coverFor); p.cover = value; return savePlaylist(p); }
+    if (!writeJSON(ARTISTS_KEY, { ...readJSON(ARTISTS_KEY, {}), [coverFor.slice(7)]: value })) toast('画像を保存できませんでした');
+    render();
+  }
+  $('coverPhoto').onclick = () => $('coverInput').click();
+  $('coverInput').onchange = async (e) => {
+    const file = e.target.files[0], img = new Image(), url = file && URL.createObjectURL(file);
+    e.target.value = '';
+    if (!file) return;
+    try {
+      img.src = url; await img.decode();
+      const c = document.createElement('canvas'), n = Math.min(img.naturalWidth, img.naturalHeight);
+      c.width = c.height = 240;
+      c.getContext('2d').drawImage(img, (img.naturalWidth - n) / 2, (img.naturalHeight - n) / 2, n, n, 0, 0, 240, 240);
+      setCover(c.toDataURL('image/jpeg', .82));
+    } catch { toast('この写真は使えませんでした'); }
+    URL.revokeObjectURL(url);
+  };
+
+  /* ---------- 曲の画面 ---------- */
+  function folderRow(key, title, sub) {
+    const li = el('li', 'row big'), main = el('button', 'row__main'), text = el('span', 'row__text');
     main.type = 'button';
-    main.append(el('span', 'row__title', title), el('span', 'row__sub', sub));
+    text.append(el('span', 'row__title', title), el('span', 'row__sub', sub));
+    main.append(coverEl(key, title), text);
     main.onclick = () => openList(key);
     li.append(main, button('row__btn', `${title}を再生`, () => playList(key), 'play'));
     return li;
   }
+  const searching = () => !!$('searchInput').value.trim();
   function renderLibrary() {
-    const has = alive().length > 0, searching = !!$('searchInput').value.trim();
+    const has = alive().length > 0, songs = searching() || seg === 'all';
     $('emptyTracks').hidden = has;
-    $('folders').hidden = !has || searching;
-    $('searchResult').hidden = !has || !searching;
-    if (searching) {
-      const found = visible();
-      $('emptySearch').hidden = found.length > 0;
-      $('searchList').replaceChildren(...found.map((t) => trackRow(t, () => playFrom(ids(visible()), t.id, 'filter'))));
-      return;
+    $('folderList').hidden = !has || songs;
+    $('songList').hidden = !has || !songs;
+    $('emptySearch').hidden = true;
+    $('libraryPick').hidden = !has || !songs;
+    for (const b of $$('[data-seg]')) b.setAttribute('aria-pressed', String(b.dataset.seg === seg && !searching()));
+    if (songs) {
+      const list = searching() ? visible() : alive(), from = searching() ? 'filter' : 'all';
+      $('emptySearch').hidden = !has || list.length > 0;
+      $('songList').replaceChildren(...list.map((t) => trackRow(t, () => playFrom(ids(list), t.id, from))));
+    } else if (seg === 'artist') {
+      const groups = artists();
+      $('folderList').replaceChildren(...(groups.length ? groups.map((a) => folderRow('artist:' + a.key, a.name, `アーティスト・${a.tracks.length}曲`))
+        : [el('li', 'empty', '曲名が「アーティスト - 曲名」の形だと、自動で分かれます。曲の「…」から入力もできます。')]));
+    } else {
+      const none = listOf('none').tracks.length;
+      $('folderList').replaceChildren(folderRow('fav', 'お気に入り', `${listOf('fav').tracks.length}曲`),
+        ...playlists.map((p) => folderRow(p.id, p.name, `プレイリスト・${minutes(listOf(p.id).tracks)}`)),
+        ...(none ? [folderRow('none', '未分類', `まだ入れていない${none}曲`)] : []));
     }
-    $('folderTop').replaceChildren(...['all', 'fav', 'none'].map((key) => {
-      const d = listOf(key), li = el('li'), b = el('button', `folder folder--${key}`);
-      b.type = 'button';
-      b.append(el('b', '', d.title), el('span', '', `${d.tracks.length}曲`));
-      b.onclick = () => openList(key);
-      li.append(b);
-      return li;
-    }));
-    $('emptyPlaylists').hidden = playlists.length > 0;
-    $('playlistList').replaceChildren(...playlists.map((p) => folderRow(p.name, minutes(listOf(p.id).tracks), p.id)));
-    const groups = artists();
-    $('artistBlock').hidden = !groups.length;
-    $('artistList').replaceChildren(...groups.map((a) => folderRow(a.name, `${a.tracks.length}曲`, 'artist:' + a.key)));
   }
+  for (const b of $$('[data-seg]')) b.onclick = () => {
+    seg = b.dataset.seg; $('searchInput').value = '';
+    writeJSON(VIEW_KEY, seg);
+    render(); scrollTo(0, 0);
+  };
+  $('searchInput').oninput = () => { renderLibrary(); scrollTo(0, 0); };
+  for (const id of ['searchInput', 'detailSearch']) $(id).onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); };
+  $('addOpen').onclick = () => $('addSheet').showModal();
   function trackRow(t, onclick) {
     const li = row(t);
+    if (picked) {
+      const main = trackButton(t, () => { picked.has(t.id) ? picked.delete(t.id) : picked.add(t.id); render(); });
+      const tick = el('span', 'tick');
+      tick.innerHTML = icon('check');
+      li.classList.toggle('is-picked', picked.has(t.id));
+      main.setAttribute('aria-pressed', String(picked.has(t.id)));
+      li.append(tick, main);
+      li.onclick = (e) => { if (e.target.closest('.tick')) main.click(); };
+      return li;
+    }
     const fav = button('row__btn', `${t.title}をお気に入り`, () => toggleFav(t), t.fav ? 'star' : 'starOff');
     fav.setAttribute('aria-pressed', String(!!t.fav));
     li.append(trackButton(t, onclick), fav, editButton(t));
     return li;
   }
-  $('searchInput').oninput = () => { renderLibrary(); scrollTo(0, 0); };
-  $('searchInput').onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); };
+
+  /* ---------- 選択してまとめて操作 ---------- */
+  // 今の画面に並んでいる曲
+  function shownTracks() {
+    if (opened) { const q = plain($('detailSearch').value); return listOf(opened).tracks.filter((t) => matches(t, q)); }
+    return tab === 'Library' && searching() ? visible() : alive();
+  }
+  const canPick = () => !!opened || (tab === 'Library' && (searching() || seg === 'all'));
+  function startPick(list = []) { picked = new Set(list); render(); }
+  function endPick() { picked = null; render(); }
+  // 長押しでも選択を始められる
+  function holdToPick(node, id) {
+    let timer, x, y, held = false;
+    const cancel = () => clearTimeout(timer);
+    node.addEventListener('pointerdown', (e) => {
+      held = false; x = e.clientX; y = e.clientY;
+      if (picked || !canPick()) return;
+      timer = setTimeout(() => { held = true; startPick([id]); }, 500);
+    });
+    node.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) cancel(); });
+    for (const n of ['pointerup', 'pointercancel', 'pointerleave']) node.addEventListener(n, cancel);
+    node.addEventListener('contextmenu', (e) => e.preventDefault());
+    node.addEventListener('click', (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  }
+  function renderPick() {
+    const n = picked.size, p = playlistById(opened), all = shownTracks();
+    $('pageTitle').textContent = n ? `${n}曲を選択中` : '曲を選んでください';
+    $('pickAll').textContent = all.length && all.every((t) => picked.has(t.id)) ? '全部はずす' : '全部選ぶ';
+    for (const id of ['pickMove', 'pickOut', 'pickDelete', 'pickUp', 'pickDown']) $(id).disabled = !n;
+    for (const id of ['pickOut', 'pickUp', 'pickDown']) $(id).hidden = !p;
+    $('pickMove').textContent = p ? '移動・追加' : 'リストに入れる';
+  }
+  for (const b of $$('.js-pick')) b.onclick = () => startPick();
+  $('pickEnd').onclick = endPick;
+  $('pickAll').onclick = () => {
+    const all = ids(shownTracks()), every = all.every((id) => picked.has(id));
+    for (const id of all) every ? picked.delete(id) : picked.add(id);
+    render();
+  };
+  // 見えている順に並べた、選択中の曲
+  const pickedIds = () => { const seen = ids(alive()).filter((id) => picked.has(id)), list = opened ? ids(listOf(opened).tracks).filter((id) => picked.has(id)) : seen; return [...new Set([...list, ...seen])]; };
+  $('pickMove').onclick = () => openMove(pickedIds(), { from: playlistById(opened) });
+  $('pickOut').onclick = () => {
+    const p = playlistById(opened), before = p.trackIds, n = picked.size;
+    const set = (list) => { p.trackIds = list; syncQueue(p); savePlaylist(p); };
+    const next = before.filter((id) => !picked.has(id));
+    picked = null; set(next);
+    toast(`${n}曲を外しました`, () => set(before));
+  };
+  $('pickDelete').onclick = () => { const list = pickedIds().map(byId); picked = null; removeTracks(list); };
+  function shiftPicked(step) {
+    const p = playlistById(opened), list = p.trackIds.filter(byId);
+    const at = step < 0 ? [...list.keys()] : [...list.keys()].reverse();
+    for (const i of at) {
+      const j = i + step;
+      if (picked.has(list[i]) && j >= 0 && j < list.length && !picked.has(list[j])) [list[i], list[j]] = [list[j], list[i]];
+    }
+    p.trackIds = list;
+    syncQueue(p); savePlaylist(p);
+  }
+  $('pickUp').onclick = () => shiftPicked(-1);
+  $('pickDown').onclick = () => shiftPicked(1);
+
+  // 入れるプレイリストを選ぶ。押すとすぐ入る
+  let moving = null;   // { list, from, name }
+  function openMove(list, { from = null, head = `${list.length}曲を入れるプレイリスト`, name = '', skip = '閉じる' } = {}) {
+    if (!list.length) return;
+    moving = { list, from, name, copy: false };
+    $('moveHead').textContent = head;
+    $('moveSkip').textContent = skip;
+    $('moveMode').hidden = !from;
+    setMode(false);
+    $('moveList').replaceChildren(...playlists.filter((p) => p !== from).map((p) => {
+      const li = folderRow(p.id, p.name, `${listOf(p.id).tracks.length}曲`);
+      li.lastChild.remove();
+      li.firstChild.onclick = () => { $('moveSheet').close(); moveTo(p); };
+      return li;
+    }));
+    $('moveList').hidden = !$('moveList').children.length;
+    $('moveSheet').showModal();
+    $('moveList').scrollTop = 0;
+  }
+  function setMode(copy) {
+    moving.copy = copy;
+    for (const b of $$('[data-move]')) b.setAttribute('aria-pressed', String((b.dataset.move === 'copy') === copy));
+  }
+  for (const b of $$('[data-move]')) b.onclick = () => setMode(b.dataset.move === 'copy');
+  $('moveNew').onclick = () => { $('moveSheet').close(); openName(null, moveTo, moving.name); };
+  function moveTo(p) {
+    const { list, from, copy } = moving, was = p.trackIds, wasFrom = from?.trackIds;
+    p.trackIds = [...new Set([...was, ...list])];
+    const moved = from && from !== p && !copy;
+    if (moved) from.trackIds = wasFrom.filter((id) => !list.includes(id));
+    const save = () => { for (const x of moved ? [p, from] : [p]) { syncQueue(x); savePlaylist(x); } };
+    picked = null; save();
+    const n = p.trackIds.length - was.length;
+    toast(moved ? `「${p.name}」に${list.length}曲を移動しました` : n ? `「${p.name}」に${n}曲入れました` : `もう「${p.name}」に入っています`,
+      moved || n ? () => { p.trackIds = was; if (moved) from.trackIds = wasFrom; save(); } : null);
+  }
+
+  // すぐには消さず印だけ付け、次に起動したとき本体を消す（元に戻せるように）
+  async function removeTracks(list) {
+    const mark = async (deleted) => { for (const t of list) t.deleted = deleted; render(); renderPlayer(); await Promise.all(list.map(putMeta)); };
+    if (list.some((t) => t.id === currentId)) stop();
+    try {
+      await mark(true);
+      toast(list.length > 1 ? `${list.length}曲を削除しました` : '削除しました', () => mark(false).catch(() => toast('元に戻せませんでした')));
+    } catch { for (const t of list) t.deleted = false; render(); toast('削除できませんでした'); }
+  }
 
   /* ---------- プレイヤーの表示 ---------- */
   function renderPlayer() {
@@ -574,8 +760,8 @@
       tester.src = url; tester.load();
     });
   }
-  const setAdd = (text, disabled) => { for (const b of $$('.js-add')) { b.textContent = !disabled && b.id === 'pickFiles' ? 'スマホのファイルから追加' : text; b.disabled = disabled; } };
-  for (const b of $$('.js-add')) b.onclick = () => { importTo = b.id === 'pickFiles' ? opened : null; $('fileInput').click(); };
+  const setAdd = (text, disabled) => { $('addOpen').textContent = disabled ? text : '追加'; $('addOpen').disabled = disabled; for (const b of $$('.js-add')) { b.textContent = !disabled && b.id === 'pickFiles' ? 'スマホのファイルから追加' : text; b.disabled = disabled; } };
+  for (const b of $$('.js-add')) b.onclick = () => { importTo = b.id === 'pickFiles' ? opened : null; $('addSheet').close(); $('fileInput').click(); };
   // ZIPなら中の曲を1つずつ取り出す（フォルダごと圧縮したものをまとめて追加できる）
   async function expand(file) {
     if (!/\.zip$/i.test(file.name) && file.type !== 'application/zip') return [file];
@@ -651,7 +837,7 @@
       p.trackIds = [...p.trackIds, ...ids(fresh)];
       $('pickSheet').close();
       syncQueue(p); savePlaylist(p);
-    } else openSort(fresh, `追加した${added}曲をプレイリストに入れる`, true);
+    } else openMove(ids(fresh), { head: `追加した${added}曲を入れるプレイリスト`, skip: 'あとで' });
   };
   const keepStorage = () => navigator.storage?.persist?.().catch(() => {});
 
@@ -687,24 +873,10 @@
     render(); renderPlayer();
     try { await putMeta(t); await Promise.all(changed.map(putPlaylist)); } catch { toast('保存できませんでした'); }
   };
-  $('editDelete').onclick = async () => {
+  $('editDelete').onclick = () => {
     $('editSheet').close();
     const t = byId(editingId);
-    if (!t) return;
-    // すぐには消さず印だけ付け、次に起動したとき本体を消す（元に戻せるように）
-    t.deleted = true;
-    if (t.id === currentId) stop();
-    render(); renderPlayer();
-    try {
-      await putMeta(t);
-      toast('削除しました', async () => {
-        t.deleted = false;
-        render();
-        try { await putMeta(t); } catch { toast('元に戻せませんでした'); }
-      });
-    } catch {
-      t.deleted = false; render(); toast('削除できませんでした');
-    }
+    if (t) removeTracks([t]);
   };
 
   /* ---------- ミックス（Daily Mix・daylist・プレイリスト） ---------- */
@@ -758,33 +930,31 @@
     $('recentList').replaceChildren(...recent.map((t) => trackRow(t, () => playFrom(ids(recent), t.id, 'filter'))));
   }
   function renderDetail(list) {
-    const p = list.playlist, key = opened;
-    $('detailSub').textContent = list.sub || minutes(list.tracks);
-    $('detailMenu').hidden = !p;
-    $('detailEdit').textContent = p ? '曲を入れる' : list.mix ? 'リストに保存' : '分類する';
+    const p = list.playlist, key = opened, songs = shownTracks();
+    $('detailCover').replaceChildren(coverEl(key, list.title, true));
+    $('detailSub').textContent = list.sub || `${p ? 'プレイリスト・' : list.artist ? 'アーティスト・' : ''}${minutes(list.tracks)}`;
+    $('detailMenu').hidden = !p && !list.artist;
+    $('detailEdit').hidden = !p && !list.mix;
+    $('detailEdit').textContent = p ? '曲を入れる' : '保存する';
     $('detailEdit').disabled = !p && !list.tracks.length;
     $('detailPlay').disabled = !list.tracks.length;
-    $('emptyDetail').hidden = list.tracks.length > 0;
-    $('emptyDetail').textContent = p ? '下の「曲を入れる」から、まとめて入れられます。' : list.empty || '曲を追加すると、自動で作られます。';
-    $('detailTracks').replaceChildren(...list.tracks.map((t) => {
-      const play = () => playFrom(ids(listOf(key).tracks), t.id, key);
-      if (!p) return trackRow(t, play);
-      const li = row(t);
-      li.append(trackButton(t, play), button('row__btn', `${t.title}をこのプレイリストから外す`, () => {
-        const before = p.trackIds;
-        const set = (list) => { p.trackIds = list; syncQueue(p); savePlaylist(p); };
-        set(before.filter((id) => id !== t.id));
-        toast('外しました', () => set(before));
-      }, '=外す'), editButton(t));
-      return li;
-    }));
+    $('emptyDetail').hidden = songs.length > 0;
+    $('emptyDetail').textContent = list.tracks.length ? '当てはまる曲がありません。' : p ? '下の「曲を入れる」から、まとめて入れられます。' : list.empty || '曲を追加すると、自動で作られます。';
+    $('detailTracks').replaceChildren(...songs.map((t) => trackRow(t, () => playFrom(ids(listOf(key).tracks), t.id, key))));
   }
+  function showFind(on) { $('detailFind').hidden = !on; $('detailFindOpen').setAttribute('aria-pressed', String(on)); }
+  $('detailFindOpen').onclick = () => {
+    const on = $('detailFind').hidden;
+    showFind(on); $('detailSearch').value = '';
+    render();
+    if (on) $('detailSearch').focus();
+  };
+  $('detailSearch').oninput = () => { render(); scrollTo(0, 0); };
   $('detailBack').onclick = () => { opened = null; render(); scrollTo(0, backTo); };
   $('detailPlay').onclick = () => playList(opened);
   $('detailEdit').onclick = () => {
     const list = listOf(opened);
     if (list.playlist) return openPick(list.playlist);
-    if (!list.mix) return openSort(list.tracks, `「${list.title}」の曲を分類する`, !!list.artist, list.artist ? list.title : '');
     const d = new Date();
     const p = { id: `p${Date.now()}`, name: `${list.title} ${d.getMonth() + 1}/${d.getDate()}`, trackIds: ids(list.tracks), createdAt: Date.now() };
     playlists.push(p);
@@ -822,57 +992,25 @@
     p.trackIds = [...p.trackIds.filter((id) => chosen.includes(id)), ...chosen.filter((id) => !p.trackIds.includes(id))];
     syncQueue(p); savePlaylist(p);
   };
-  // まとめて分類：曲を選び、入れるプレイリストを決める
-  let sorting = [];
-  function openSort(list, head, checked, name = '') {
-    if (!list.length) return;
-    sorting = list;
-    $('sortHead').textContent = head;
-    $('sortAll').checked = checked;
-    $('sortList').replaceChildren(...list.map((t) => checkRow(t.id, t.title, checked)));
-    const same = name && playlists.find((p) => p.name === name);
-    $('sortTo').replaceChildren(...playlists.map((p) => new Option(p.name, p.id)), new Option('新しいプレイリストを作る', 'new'));
-    $('sortTo').value = same ? same.id : name || !playlists.length ? 'new' : playlists.at(-1).id;
-    $('sortName').value = name;
-    $('sortName').hidden = $('sortTo').value !== 'new';
-    $('sortSheet').showModal();
-    $('sortList').scrollTop = 0;
-  }
-  $('sortAll').onchange = () => { for (const b of $('sortList').querySelectorAll('input')) b.checked = $('sortAll').checked; };
-  $('sortList').onchange = () => { $('sortAll').checked = checkedIds('sortList').length === sorting.length; };
-  $('sortTo').onchange = () => { $('sortName').hidden = $('sortTo').value !== 'new'; };
-  $('sortForm').onsubmit = (e) => {
-    const chosen = checkedIds('sortList');
-    let p = playlistById($('sortTo').value);
-    if (!chosen.length || (!p && !$('sortName').value.trim())) {
-      e.preventDefault();
-      return toast(chosen.length ? '新しいプレイリストの名前を入れてください' : '曲を選んでください');
-    }
-    if (!p) { p = { id: `p${Date.now()}`, name: $('sortName').value.trim(), trackIds: [], createdAt: Date.now() }; playlists.push(p); }
-    const before = p.trackIds.length;
-    p.trackIds = [...new Set([...p.trackIds, ...chosen])];
-    syncQueue(p); savePlaylist(p);
-    toast(`「${p.name}」に${p.trackIds.length - before}曲入れました`);
-  };
-  function openName(p) {
-    $('nameInput').value = p ? p.name : '';
-    $('playlistDelete').hidden = !p;
+  let naming = null;   // { p: 名前を変えるプレイリスト, then: 作ったあとにすること }
+  function openName(p, then = null, name = '') {
+    naming = { p, then };
+    $('nameInput').value = p ? p.name : name;
+    $('playlistDelete').hidden = $('playlistCover').hidden = !p;
     $('nameSheet').showModal();
-    $('nameInput').focus();
+    if (!p) $('nameInput').focus();
   }
-  $('playlistNew').onclick = () => openName(null);
-  $('detailMenu').onclick = () => openName(playlistById(opened));
+  $('playlistNew').onclick = () => { $('addSheet').close(); openName(null); };
+  $('detailMenu').onclick = () => { const p = playlistById(opened); p ? openName(p) : openCover(opened); };
+  $('playlistCover').onclick = () => { $('nameSheet').close(); openCover(opened); };
   $('nameForm').onsubmit = () => {
     const name = $('nameInput').value.trim();
     if (!name) return;
-    let p = playlistById(opened);
-    if (p) p.name = name;
-    else {
-      p = { id: `p${Date.now()}`, name, trackIds: [], createdAt: Date.now() };
-      playlists.push(p);
-      backTo = scrollY;
-      opened = p.id;
-    }
+    if (naming.p) { naming.p.name = name; return savePlaylist(naming.p); }
+    const p = { id: `p${Date.now()}`, name, trackIds: [], createdAt: Date.now() };
+    playlists.push(p);
+    if (naming.then) return naming.then(p);
+    openList(p.id);
     savePlaylist(p);
   };
   $('playlistDelete').onclick = async () => {
@@ -960,7 +1098,7 @@
     backupBusy = true; b.disabled = true;
     $('backupFiles').hidden = true;
     try {
-      const data = { tracks: alive(), playlists, plays, links: readJSON(LINKS_KEY, []) };
+      const data = { tracks: alive(), playlists, plays, links: readJSON(LINKS_KEY, []), artistCovers: readJSON(ARTISTS_KEY, {}) };
       const files = await Backup.make(data, getFile, (p) => { b.textContent = `準備中 ${p}%`; });
       // iPhoneの保存画面はボタンを押した直後しか開けないため、準備のあとに保存ボタンを出す
       $('backupFiles').replaceChildren(el('p', 'caption', files.length > 1
@@ -1034,6 +1172,7 @@
         const fresh = data.plays.map((p) => ({ ...p, trackId: idOf(p.trackId) })).filter((p) => !known.has(p.trackId + p.at));
         await run(['plays'], 'readwrite', (s) => { for (const p of fresh) s.add(p); });
         plays.push(...fresh);
+        writeJSON(ARTISTS_KEY, { ...data.artistCovers, ...readJSON(ARTISTS_KEY, {}) });
         const links = readJSON(LINKS_KEY, []);
         writeJSON(LINKS_KEY, [...links, ...data.links.filter((l) => !links.some((x) => x.videoId === l.videoId))]);
       } catch (err) {
@@ -1155,7 +1294,7 @@
       // 新しい版の準備ができたら、使っていないときに自動で切り替える
       const updating = !!navigator.serviceWorker.controller;
       navigator.serviceWorker.addEventListener('controllerchange', () => {
-        const busy = !audio.paused || document.querySelector('dialog[open]') || document.querySelector('.js-add').disabled || backupBusy || $('restoreBtn').disabled;
+        const busy = !audio.paused || picked || document.querySelector('dialog[open]') || document.querySelector('.js-add').disabled || backupBusy || $('restoreBtn').disabled;
         if (updating && !busy) location.reload(); else if (updating) toast('新しい版があります。次に開いたときに切り替わります');
       });
       navigator.serviceWorker.register('sw.js').catch(() => toast('オフラインの準備ができませんでした'));
@@ -1171,6 +1310,8 @@
     } catch {
       toast('保存場所を開けませんでした。アプリを完全に閉じて、開き直してください', null, 12000);
     }
+    const view = readJSON(VIEW_KEY, 'playlist');
+    if (['playlist', 'artist', 'all'].includes(view)) seg = view;
     const st = readJSON(STATE_KEY, {});
     shuffle = !!st.shuffle;
     repeat = ['off', 'all', 'one'].includes(st.repeat) ? st.repeat : 'off';
