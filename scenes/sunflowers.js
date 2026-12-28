@@ -1,0 +1,13 @@
+// ひまわり畑
+(() => {
+  'use strict';
+  const { TAU, layer, R, sky, disc, person, bush } = Scenes.kit;
+
+  function sunflowers() { return (W, H, r) => {
+    const bg = layer(W, H), hz = Math.round(H * .46); sky(bg, W, 0, hz, ['#1F80E0', '#5AB8F4', '#C8ECF8']); bush(bg, r, W * .72, hz - 9, 80, 54, 14, ['#A8D0EC', '#D8EEF8', '#FFFFFF'], 26); bush(bg, r, W * .2, hz - 4, 60, 15, 8, ['#A8D0EC', '#D8EEF8', '#FFFFFF'], 12); for (let x = 0; x < W; x++) R(bg, x, hz - 4 - Math.abs(Math.sin(x * .03)) * 9, 1, 30, '#4F9A78'); R(bg, 0, hz + 3, W, H, '#3F8A3E'); const hx = W * .3; R(bg, hx - 13, hz - 11, 27, 16, '#FFF1DC'); for (let i = 0; i < 10; i++) R(bg, hx - 17 + i * 1.3, hz - 12 - i, 35 - i * 2.6, 1, '#D8604A'); R(bg, hx - 4, hz - 5, 7, 10, '#7A4A44');
+    const L = []; for (let row = 0; row < 9; row++) { const k = (row / 8) ** 1.6, s = 1.6 + k * 11, y = hz + 7 + k * (H - hz) * .82, n = Math.ceil(W / (s * 2.1)) + 1; for (let i = 0; i < n; i++) { const x = i * s * 2.1 + (row % 2) * s + (r() - .5) * s * .4, pw = 5 + k * 29; if (Math.abs(x - W * .54) > pw + s * .4) L.push([x, y + (r() - .5) * s * .5, s, r() * 6, k]); } } for (let y = hz + 4; y < H; y++) { const k = (y - hz) / (H - hz), w = 3 + k * 34; R(bg, W * .54 - w, y, w * 2, 1, y % 9 < 1 ? '#C89A60' : '#E0B878'); }
+    return (g, t) => { g.drawImage(bg.canvas, 0, 0); let who = false; for (const [x, y, s, p, k] of L) { if (!who && k > .36) { who = true; const X = W * .54, Y = hz + (H - hz) * .5, b = Math.sin(t * 5); for (const a of [-7, 7]) { for (let q = 0; q < TAU; q += .25) R(g, X + a + Math.cos(q) * 5, Y + Math.sin(q) * 5, 1, 1, '#2A3450'); } R(g, X - 6, Y - 5, 12, 1, '#E0404A'); R(g, X + 5, Y - 10, 1, 9, '#E0404A'); person(g, X - 1, Y - 2, '#FFFDF6', '#3A2A30', b); R(g, X - 6, Y - 18, 13, 2, '#E8C070'); R(g, X - 3, Y - 21, 7, 3, '#E8C070'); } const q = Math.sin(t * 1.2 + x * .04 + p * .3) * s * .16; if (s > 3) { R(g, x - s * .1, y, Math.max(1, s * .22), s * 3, '#2F7A3A'); R(g, x - s * 1.0, y + s * 1.2, s, s * .4, '#5AAA4A'); R(g, x + s * .1, y + s * 1.7, s, s * .4, '#5AAA4A'); } const X = x + q; disc(g, X, y, s * .95, '#E8A020'); if (s > 4) for (let i = 0; i < 12; i++) R(g, X + Math.cos(i * TAU / 12) * s * .86 - s * .13, y + Math.sin(i * TAU / 12) * s * .86 - s * .13, s * .34, s * .34, '#FFD93F'); disc(g, X, y, s * .74, '#FFD93F'); disc(g, X, y, s * .43, '#6A3A24'); if (s > 5) for (let i = 0; i < 5; i++) R(g, X + Math.cos(i * 2.4) * s * .22, y + Math.sin(i * 2.4) * s * .22, 1, 1, '#A8683A'); } };
+  }; }
+
+  Scenes.add('sunflowers', { title: 'ひまわり畑', when: ['summer-morning', 'summer-noon'], make: sunflowers() });
+})();

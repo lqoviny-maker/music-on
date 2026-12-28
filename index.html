@@ -247,8 +247,16 @@
   <script src="icons.js"></script>
   <script src="formats.js"></script>
   <script src="mix.js"></script>
-  <script src="scenes.js"></script>
   <script src="backup.js"></script>
-  <script src="app.js"></script>
+  <script src="scenes/core.js"></script>
+  <script src="scenes/list.js"></script>
+  <script>
+    // 一覧にある風景を順番に読み込み、最後にアプリ本体を始める（読めない風景があっても止まらない）
+    for (const src of [...SCENE_FILES.map((f) => `scenes/${f}.js`), 'app.js']) {
+      const s = document.createElement('script');
+      s.src = src; s.async = false;
+      document.body.append(s);
+    }
+  </script>
 </body>
 </html>

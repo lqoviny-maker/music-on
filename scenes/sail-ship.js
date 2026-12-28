@@ -1,0 +1,14 @@
+// 月夜の帆船
+(() => {
+  'use strict';
+  const { layer, R, sky, disc, stars, glow } = Scenes.kit;
+
+  function sailShip() { return (W, H, r) => {
+    const bg = layer(W, H), sea = Math.round(H * .66); sky(bg, W, 0, sea, ['#0A1238', '#1A2C68', '#3A5A98', '#7A9AC8']); stars(bg, W, H * .5, 90, r); glow(bg, W * .62, H * .28, 62, '#D8E8FF', .13); disc(bg, W * .62, H * .28, 37, '#FFFBE6'); for (const [a, b, s] of [[-11, -7, 6], [9, 8, 8], [-5, 14, 4]]) disc(bg, W * .62 + a, H * .28 + b, s, '#EBE4C4'); for (let i = 0; i < 5; i++) { const y = sea - 6 - i * 7, x = r() * W; R(bg, x, y, 50, 3, '#5A7AB0'); R(bg, x + 10, y - 3, 26, 3, '#5A7AB0'); }
+    const s = layer(130, 130), hy = 100; for (let y = 0; y < 21; y++) { const a = 8 + y * .75 + (y < 5 ? 0 : 0), b = 122 - y * 1.3; R(s, a, hy + y, b - a, 1, y % 5 < 1 ? '#5A3430' : y > 13 ? '#4A2A34' : '#8A5444'); } R(s, 5, hy - 11, 28, 13, '#7A4840'); R(s, 5, hy - 12, 28, 2, '#D8A060'); R(s, 8, hy - 6, 5, 5, '#FFE08A'); R(s, 18, hy - 6, 5, 5, '#FFE08A'); R(s, 8, hy, 112, 2, '#D8A060'); for (let i = 0; i < 22; i++) R(s, 118 + i * .5, hy - i * .45, 2, 2, '#5A3430');
+    const sail = (x, y, w, h) => { for (let j = 0; j < h; j++) { const b = Math.sin(j / h * Math.PI) * 6; for (let i = 0; i < w + b; i++) R(s, x + i, y + j, 1, 1, i > w + b - 4 ? '#A8B8D8' : (i < 3 ? '#D8DCEC' : '#FFFBF0')); } R(s, x - 2, y - 1, w + 4, 2, '#5A3430'); }; for (const [x, t] of [[33, 24], [64, 8], [94, 27]]) R(s, x, t, 3, hy - t, '#5A3430'); sail(22, 32, 24, 25); sail(20, 61, 28, 30); sail(52, 17, 26, 27); sail(49, 48, 32, 40); sail(83, 34, 24, 24); sail(81, 62, 27, 29); for (let i = 0; i < 26; i++) R(s, 110, 42 + i * 2, i * .75, 2, '#E8E8F0');
+    return (g, t) => { g.drawImage(bg.canvas, 0, 0); const b = Math.sin(t * .8) * 3, x = Math.round(W * .5 - 66 + Math.sin(t * .2) * 5), y = Math.round(sea - 110 + b); g.save(); g.translate(x + 65, y + 110); g.rotate(0); g.drawImage(s.canvas, -65, -110); g.restore(); for (const [a, c] of [[34, '#E0505A'], [65, '#E0505A'], [95, '#E0505A']]) for (let i = 0; i < 12; i++) R(g, x + a + 2 + i, y + (a === 65 ? 5 : 22) + Math.sin(t * 5 - i * .6) * 1.4, 1, 4, c); glow(g, x + 7, y + 82, 9 + Math.sin(t * 4), '#FFD978', .25); for (let k = 0; k < 7; k++) { const Y = sea - 1 + k * k * 1.6, c = ['#3A6AA8', '#2F5A98', '#264C88', '#1E4078', '#183468', '#142C5C', '#102450'][k]; for (let X = 0; X < W; X++) { const w = Math.sin(X * (.11 - k * .009) + t * (.7 + k * .16) + k * 2) * (1.5 + k * .7); R(g, X, Y + w, 1, H, c); if (w < -(.9 + k * .5)) R(g, X, Y + w, 1, 1, '#A8CCF0'); } } g.globalAlpha = .5; for (let i = 0; i < 26; i++) R(g, W * .62 - 14 + Math.sin(i * 2 + t * 2) * (8 + i * .5), sea + 5 + i * 2.7, 9 + (i * 7 % 11), 1, '#FFFBE6'); g.globalAlpha = 1; };
+  }; }
+
+  Scenes.add('sailShip', { title: '月夜の帆船', when: ['all-night', 'all-midnight'], make: sailShip() });
+})();

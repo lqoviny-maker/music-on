@@ -5,7 +5,7 @@
   const audio = $('audio');
   const LINKS_KEY = 'musicon_links';
   const STATE_KEY = 'musicon_state';
-  const VERSION = 15;       // sw.js の番号とそろえる
+  const VERSION = 16;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
@@ -245,24 +245,29 @@
   function coverEl(key, title, big) {
     const artist = key.startsWith('artist:'), c = el('span', 'cover' + (artist ? ' cover--round' : '') + (big ? ' cover--hero' : ''));
     const p = playlistById(key), chosen = artist ? readJSON(ARTISTS_KEY, {})[key.slice(7)] : p?.cover;
-    const image = chosen?.startsWith('data:image/') ? chosen : chosen ? Scenes.thumb(chosen) : p ? Scenes.thumb(Scenes.names[hash(p.id) % Scenes.names.length]) : null;
+    const image = chosen?.startsWith('data:image/') ? chosen : chosen ? Scenes.thumb(chosen) : p ? Scenes.thumb(Scenes.names[hash(p.id) % 21]) : null;
     if (image) c.style.backgroundImage = `url("${image}")`;
     else if (artist) { c.style.backgroundColor = COLORS[hash(key) % COLORS.length]; c.textContent = [...title][0].toUpperCase(); }
     else { c.classList.add(`cover--${key}`); c.innerHTML = icon({ fav: 'star', daily: 'daily' }[key] || (key === 'daylist' ? listOf(key).look : 'note')); }
     return c;
   }
+  const anyCover = () => Scenes.names[Math.floor(Math.random() * Scenes.names.length)];
   let coverFor = null;   // 画像を選んでいる対象（プレイリストの id か artist:名前）
   function openCover(key) {
     coverFor = key;
     const now = key.startsWith('artist:') ? readJSON(ARTISTS_KEY, {})[key.slice(7)] : playlistById(key).cover;
+    // 数が多いので、画面を止めないよう1枚ずつ描いて並べる
+    const waiting = [];
     $('coverList').replaceChildren(...Scenes.names.map((n) => {
       const b = el('button');
       b.type = 'button';
       b.setAttribute('aria-label', Scenes.title(n)); b.setAttribute('aria-pressed', String(n === now));
-      b.style.backgroundImage = `url("${Scenes.thumb(n)}")`;
+      waiting.push(() => { b.style.backgroundImage = `url("${Scenes.thumb(n)}")`; });
       b.onclick = () => setCover(n);
       return b;
     }));
+    const step = () => { const f = waiting.shift(); if (!f || !$('coverSheet').open) return; try { f(); } catch { /* 描けないものは空のまま */ } setTimeout(step); };
+    setTimeout(step);
     $('coverSheet').showModal();
   }
   function setCover(value) {
@@ -504,10 +509,11 @@
   const scene = Scenes.player($('scene'));
   let sceneAt = 0, labelTimer;
   function pickScene() {
-    const { now } = Scenes.choices(), d = new Date();
-    const n = [...`${d.getMonth()}/${d.getDate()}${currentId}`].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
-    sceneAt = n % now.length;
-    scene.show(now[sceneAt]);
+    const { seasonal, always, all } = Scenes.choices(), d = new Date();
+    const n = hash(`${d.getMonth()}/${d.getDate()}${currentId}`);
+    const group = always.length && (!seasonal.length || n % 5 < 3) ? always : seasonal;   // 季節の風景は5回に2回
+    sceneAt = all.indexOf(group[Math.floor(n / 5) % group.length]);
+    scene.show(all[sceneAt]);
   }
   const openPlayer = () => {
     if ($('playerSheet').open) return;
@@ -956,7 +962,7 @@
     const list = listOf(opened);
     if (list.playlist) return openPick(list.playlist);
     const d = new Date();
-    const p = { id: `p${Date.now()}`, name: `${list.title} ${d.getMonth() + 1}/${d.getDate()}`, trackIds: ids(list.tracks), createdAt: Date.now() };
+    const p = { id: `p${Date.now()}`, name: `${list.title} ${d.getMonth() + 1}/${d.getDate()}`, trackIds: ids(list.tracks), cover: anyCover(), createdAt: Date.now() };
     playlists.push(p);
     savePlaylist(p);
     toast(`「${p.name}」をプレイリストに保存しました`);
@@ -1007,7 +1013,7 @@
     const name = $('nameInput').value.trim();
     if (!name) return;
     if (naming.p) { naming.p.name = name; return savePlaylist(naming.p); }
-    const p = { id: `p${Date.now()}`, name, trackIds: [], createdAt: Date.now() };
+    const p = { id: `p${Date.now()}`, name, trackIds: [], cover: anyCover(), createdAt: Date.now() };
     playlists.push(p);
     if (naming.then) return naming.then(p);
     openList(p.id);
