@@ -1,8 +1,8 @@
 // ファイルを直してGitHubに上げたら、この番号を1つ増やすと端末側も更新されます
-const VERSION = 6;
+const VERSION = 7;
 const PREFIX = 'musicon-';
 const CACHE = PREFIX + VERSION;
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'icons.js', 'formats.js', 'mix.js', 'backup.js', 'dot.woff2', 'cassette.png', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE)

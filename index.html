@@ -6,7 +6,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="ミュージックオン">
-  <meta name="theme-color" content="#F2F2F7">
+  <meta name="theme-color" content="#FAF5E9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1B1838" media="(prefers-color-scheme: dark)">
   <meta name="referrer" content="strict-origin-when-cross-origin">
   <title>ミュージックオン</title>
   <link rel="manifest" href="manifest.webmanifest">
@@ -17,144 +18,173 @@
 <body>
   <main class="app">
     <header class="header">
-      <h1>ミュージックオン</h1>
+      <h1 id="pageTitle">ミックス</h1>
       <span class="caption" id="summary"></span>
     </header>
 
-    <div class="tabs" role="tablist">
-      <button type="button" role="tab" id="tabLibrary" aria-selected="true" aria-controls="viewLibrary">曲</button>
-      <button type="button" role="tab" id="tabPlaylists" aria-selected="false" aria-controls="viewPlaylists">プレイリスト</button>
-      <button type="button" role="tab" id="tabRanking" aria-selected="false" aria-controls="viewRanking">ランキング</button>
-      <button type="button" role="tab" id="tabLinks" aria-selected="false" aria-controls="viewLinks">YouTube</button>
-    </div>
-
-    <section id="viewLibrary" role="tabpanel" aria-labelledby="tabLibrary">
-      <input id="fileInput" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"
-        accept="audio/*,audio/x-caf,.mp3,.m4a,.aac,.wav,.flac,.caf">
-      <button type="button" class="btn btn--primary btn--full" id="addBtn">音声ファイルを追加（複数可）</button>
-      <div class="filter" id="filterRow">
-        <input type="search" class="input" id="searchInput" placeholder="曲名で検索" aria-label="曲名で検索">
-        <button type="button" class="btn btn--toggle" id="favFilter" aria-pressed="false">★のみ</button>
+    <section id="viewMix">
+      <div id="mixHome">
+        <div class="cards" id="mixCards"></div>
+        <h2>プレイリスト</h2>
+        <ul class="list" id="playlistList"></ul>
+        <p class="empty" id="emptyPlaylists">下の「プレイリストを作る」から、曲を自由に分けられます。</p>
       </div>
+      <div id="listDetail" hidden>
+        <p class="caption" id="detailSub"></p>
+        <ul class="list" id="detailTracks"></ul>
+        <p class="empty" id="emptyDetail"></p>
+      </div>
+    </section>
+
+    <section id="viewLibrary" hidden>
       <ul class="list" id="trackList"></ul>
       <p class="empty" id="emptyTracks"></p>
     </section>
 
-    <section id="viewPlaylists" role="tabpanel" aria-labelledby="tabPlaylists" hidden>
-      <div id="playlistHome">
-        <form class="filter" id="playlistForm">
-          <input type="text" class="input" id="playlistName" placeholder="新しいプレイリスト名" aria-label="新しいプレイリスト名" required>
-          <button type="submit" class="btn btn--primary">作成</button>
-        </form>
-        <ul class="list" id="playlistList"></ul>
-        <p class="empty" id="emptyPlaylists">プレイリストを作ると、曲を自由に分けられます。同じ曲を何か所にでも入れられます。</p>
-      </div>
-      <div id="playlistDetail" hidden>
-        <div class="bar">
-          <button type="button" class="row__btn" id="playlistBack" aria-label="プレイリスト一覧に戻る">‹</button>
-          <h2 id="playlistTitle"></h2>
-          <button type="button" class="row__btn" id="playlistMenu" aria-label="名前の変更と削除">…</button>
-        </div>
-        <div class="filter">
-          <button type="button" class="btn btn--primary btn--grow" id="playlistPlay">再生</button>
-          <button type="button" class="btn btn--grow" id="playlistPick">曲を選ぶ</button>
-        </div>
-        <ul class="list" id="playlistTracks"></ul>
-        <p class="empty" id="emptyPlaylist">「曲を選ぶ」から、まとめて入れられます。</p>
-      </div>
-    </section>
-
-    <section id="viewRanking" role="tabpanel" aria-labelledby="tabRanking" hidden>
-      <div class="segment" role="group" aria-label="期間">
-        <button type="button" data-period="week" aria-pressed="true">週</button>
-        <button type="button" data-period="month" aria-pressed="false">月</button>
-        <button type="button" data-period="year" aria-pressed="false">年</button>
-      </div>
-      <div class="bar">
-        <button type="button" class="row__btn" id="rankPrev" aria-label="前の期間">‹</button>
-        <h2 id="rankLabel" aria-live="polite"></h2>
-        <button type="button" class="row__btn" id="rankNext" aria-label="次の期間">›</button>
-      </div>
+    <section id="viewRanking" hidden>
+      <h2 class="period" id="rankLabel" aria-live="polite"></h2>
       <ol class="list" id="rankList"></ol>
       <p class="empty" id="emptyRank">この期間の再生はありません。</p>
       <p class="caption note">30秒以上（1分より短い曲は半分以上）聴くと、1回と数えます。</p>
     </section>
 
-    <section id="viewLinks" role="tabpanel" aria-labelledby="tabLinks" hidden>
-      <p class="caption">リンクの動画は、通信中だけこの画面で再生できます。端末には保存されません。</p>
+    <section id="viewMore" hidden>
+      <h2>バックアップ</h2>
+      <p>曲・プレイリスト・お気に入り・再生記録を、まとめてファイルに保存します。機種変更のときは、新しいスマホで「戻す」を押してください。</p>
+      <p class="caption" id="backupInfo"></p>
+      <div class="stack">
+        <button type="button" class="btn btn--primary" id="backupBtn">バックアップを作る</button>
+        <div class="stack" id="backupFiles" hidden></div>
+        <button type="button" class="btn" id="restoreBtn">バックアップから戻す</button>
+      </div>
+      <input id="restoreInput" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true">
+
+      <h2>YouTubeリンク</h2>
+      <p class="caption">通信中だけこの画面で再生できます。端末には保存されません。</p>
       <div class="video" id="videoBox" hidden></div>
-      <form class="stack" id="linkForm">
-        <input type="url" class="input" id="linkUrl" placeholder="YouTubeのURL" aria-label="YouTubeのURL" required>
-        <input type="text" class="input" id="linkTitle" placeholder="タイトル（省略可）" aria-label="タイトル">
-        <button type="submit" class="btn btn--primary btn--full">リンクを保存</button>
-      </form>
       <ul class="list" id="linkList"></ul>
-      <p class="empty" id="emptyLinks">保存したリンクはありません。</p>
+      <button type="button" class="btn btn--full" id="linkAdd">リンクを追加</button>
     </section>
   </main>
 
-  <div class="toast" id="toast" role="status" aria-live="polite">
-    <span id="toastText"></span>
-    <button type="button" id="toastUndo" hidden>元に戻す</button>
+  <input id="fileInput" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true"
+    accept="audio/*,audio/x-caf,.mp3,.m4a,.aac,.wav,.flac,.caf">
+
+  <!-- 操作はすべて画面の下に集める -->
+  <div class="bottom" id="bottom">
+    <div class="dock" data-dock="mixHome" hidden>
+      <button type="button" class="btn btn--grow" id="playlistNew">プレイリストを作る</button>
+    </div>
+    <div class="dock" data-dock="detail" hidden>
+      <button type="button" class="btn btn--icon" id="detailBack" data-icon="back" aria-label="一覧に戻る"></button>
+      <button type="button" class="btn btn--icon" id="detailMenu" data-icon="more" aria-label="名前の変更と削除"></button>
+      <button type="button" class="btn btn--grow" id="detailEdit"></button>
+      <button type="button" class="btn btn--primary btn--grow" id="detailPlay">再生</button>
+    </div>
+    <div class="dock" data-dock="library" hidden>
+      <input type="search" class="input" id="searchInput" placeholder="曲名で検索" aria-label="曲名で検索">
+      <button type="button" class="btn btn--icon" id="favFilter" data-icon="star" aria-label="お気に入りだけ表示" aria-pressed="false"></button>
+      <button type="button" class="btn btn--primary" id="addBtn">曲を追加</button>
+    </div>
+    <div class="dock" data-dock="ranking" hidden>
+      <button type="button" class="btn btn--icon" id="rankPrev" data-icon="back" aria-label="前の期間"></button>
+      <div class="segment" role="group" aria-label="期間">
+        <button type="button" data-period="week" aria-pressed="true">週</button>
+        <button type="button" data-period="month" aria-pressed="false">月</button>
+        <button type="button" data-period="year" aria-pressed="false">年</button>
+      </div>
+      <button type="button" class="btn btn--icon" id="rankNext" data-icon="forward" aria-label="次の期間"></button>
+    </div>
+
+    <div class="mini" id="mini" hidden>
+      <div class="mini__bar"><span id="miniBar"></span></div>
+      <button type="button" class="mini__open" id="miniOpen" aria-label="プレイヤーを開く">
+        <span class="reel" aria-hidden="true"></span><span class="mini__title" id="miniTitle"></span>
+      </button>
+      <button type="button" class="icon-btn js-play" aria-label="再生"></button>
+      <button type="button" class="icon-btn js-next" data-icon="next" aria-label="次の曲"></button>
+    </div>
+
+    <nav class="nav" aria-label="メニュー">
+      <button type="button" data-tab="Mix"><i data-icon="cassette"></i>ミックス</button>
+      <button type="button" data-tab="Library"><i data-icon="note"></i>曲</button>
+      <button type="button" data-tab="Ranking"><i data-icon="ranking"></i>ランキング</button>
+      <button type="button" data-tab="More"><i data-icon="more"></i>その他</button>
+    </nav>
   </div>
 
-  <section class="player" id="player" aria-label="プレイヤー" hidden>
-    <p class="player__title" id="nowTitle"></p>
-    <input type="range" class="seek" id="seek" min="0" max="1000" value="0" aria-label="再生位置">
-    <div class="player__time"><span id="timeNow">0:00</span><span id="timeAll">0:00</span></div>
-    <div class="player__controls">
-      <button type="button" class="icon-btn" id="shuffleBtn" aria-label="シャッフル" aria-pressed="false">
-        <svg viewBox="0 0 24 24"><path d="M3 7h4l10 10h4M3 17h4l3-3M14 10l3-3h4M18 4l3 3-3 3M18 14l3 3-3 3"/></svg>
-      </button>
-      <button type="button" class="icon-btn" id="prevBtn" aria-label="前の曲">
-        <svg viewBox="0 0 24 24" class="fill"><path d="M19 5v14L8 12zM5 5h2v14H5z"/></svg>
-      </button>
-      <button type="button" class="icon-btn icon-btn--play" id="playBtn" aria-label="再生">
-        <svg viewBox="0 0 24 24" class="fill"><path id="playIcon" d="M7 4v16l13-8z"/></svg>
-      </button>
-      <button type="button" class="icon-btn" id="nextBtn" aria-label="次の曲">
-        <svg viewBox="0 0 24 24" class="fill"><path d="M5 5v14l11-7zM17 5h2v14h-2z"/></svg>
-      </button>
-      <button type="button" class="icon-btn" id="repeatBtn" aria-label="リピート：オフ">
-        <svg viewBox="0 0 24 24"><path d="M4 11V9a3 3 0 0 1 3-3h13M17 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H4M7 21l-3-3 3-3"/></svg>
-        <span class="repeat-one" id="repeatOne" hidden>1</span>
-      </button>
+  <dialog class="full" id="playerSheet" aria-label="プレイヤー">
+    <div class="full__art" id="fullArt"><span class="cassette" id="cassette" aria-hidden="true"></span></div>
+    <div class="full__info">
+      <p class="full__title" id="nowTitle"></p>
+      <p class="caption" id="nowQuality"></p>
     </div>
-  </section>
+    <input type="range" class="seek" id="seek" min="0" max="1000" value="0" aria-label="再生位置">
+    <div class="full__time"><span id="timeNow">0:00</span><span id="timeAll">0:00</span></div>
+    <div class="full__controls">
+      <button type="button" class="icon-btn" id="shuffleBtn" data-icon="shuffle" aria-label="シャッフル" aria-pressed="false"></button>
+      <button type="button" class="icon-btn" id="prevBtn" data-icon="prev" aria-label="前の曲"></button>
+      <button type="button" class="icon-btn icon-btn--play js-play" id="playBtn" aria-label="再生"></button>
+      <button type="button" class="icon-btn js-next" id="nextBtn" data-icon="next" aria-label="次の曲"></button>
+      <button type="button" class="icon-btn" id="repeatBtn" aria-label="リピート：オフ"><i data-icon="repeat"></i><span class="repeat-one" id="repeatOne" hidden>1</span></button>
+    </div>
+    <div class="full__foot">
+      <button type="button" class="btn btn--icon" id="nowFav" aria-label="お気に入り"></button>
+      <button type="button" class="btn btn--grow" id="playerClose">閉じる</button>
+      <button type="button" class="btn btn--icon" id="nowEdit" data-icon="more" aria-label="この曲を編集"></button>
+    </div>
+  </dialog>
 
   <dialog class="sheet" id="editSheet">
-    <form method="dialog" class="stack" id="editForm">
+    <form method="dialog" class="stack" id="editForm" tabindex="-1" autofocus>
       <label for="editTitle">曲名</label>
       <input type="text" class="input" id="editTitle" required>
+      <p class="caption" id="editInfo"></p>
       <p class="sheet__head">入れるプレイリスト</p>
       <div class="checks" id="editPlaylists"></div>
-      <button type="submit" class="btn btn--primary btn--full" value="save">保存</button>
-      <button type="button" class="btn btn--danger btn--full" id="editDelete">この曲を削除</button>
-      <button type="button" class="btn btn--full" id="editCancel">閉じる</button>
+      <button type="button" class="btn btn--danger" id="editDelete">この曲を削除</button>
+      <div class="pair"><button type="button" class="btn" data-close>閉じる</button><button type="submit" class="btn btn--primary" value="save">保存</button></div>
     </form>
   </dialog>
 
   <dialog class="sheet" id="pickSheet">
     <form method="dialog" class="stack" id="pickForm">
       <p class="sheet__head" id="pickHead"></p>
-      <input type="search" class="input" id="pickSearch" placeholder="曲名で検索" aria-label="曲名で検索">
       <div class="checks" id="pickList"></div>
-      <button type="submit" class="btn btn--primary btn--full">保存</button>
-      <button type="button" class="btn btn--full" id="pickCancel">閉じる</button>
+      <input type="search" class="input" id="pickSearch" placeholder="曲名で検索" aria-label="曲名で検索">
+      <div class="pair"><button type="button" class="btn" data-close>閉じる</button><button type="submit" class="btn btn--primary">保存</button></div>
     </form>
   </dialog>
 
-  <dialog class="sheet" id="playlistSheet">
-    <form method="dialog" class="stack" id="renameForm">
-      <label for="renameInput">プレイリスト名</label>
-      <input type="text" class="input" id="renameInput" required>
-      <button type="submit" class="btn btn--primary btn--full">保存</button>
-      <button type="button" class="btn btn--danger btn--full" id="playlistDelete">このプレイリストを削除</button>
-      <button type="button" class="btn btn--full" id="renameCancel">閉じる</button>
+  <dialog class="sheet" id="nameSheet">
+    <form method="dialog" class="stack" id="nameForm">
+      <label for="nameInput">プレイリスト名</label>
+      <input type="text" class="input" id="nameInput" required>
+      <button type="button" class="btn btn--danger" id="playlistDelete">このプレイリストを削除</button>
+      <div class="pair"><button type="button" class="btn" data-close>閉じる</button><button type="submit" class="btn btn--primary">保存</button></div>
     </form>
   </dialog>
+
+  <dialog class="sheet" id="linkSheet">
+    <form class="stack" id="linkForm">
+      <label for="linkUrl">YouTubeのURL</label>
+      <input type="url" class="input" id="linkUrl" required>
+      <label for="linkTitle">タイトル（省略可）</label>
+      <input type="text" class="input" id="linkTitle">
+      <div class="pair"><button type="button" class="btn" data-close>閉じる</button><button type="submit" class="btn btn--primary">保存</button></div>
+    </form>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="polite" popover="manual">
+    <span id="toastText"></span>
+    <button type="button" id="toastUndo" hidden>元に戻す</button>
+  </div>
 
   <audio id="audio" preload="metadata"></audio>
+  <script src="icons.js"></script>
+  <script src="formats.js"></script>
+  <script src="mix.js"></script>
+  <script src="backup.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
