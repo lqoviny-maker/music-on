@@ -5,7 +5,7 @@
   const audio = $('audio');
   const LINKS_KEY = 'musicon_links';
   const STATE_KEY = 'musicon_state';
-  const VERSION = 10;       // sw.js の番号とそろえる
+  const VERSION = 11;       // sw.js の番号とそろえる
   const BACKUP_KEY = 'musicon_backup';
 
   let db;
@@ -25,6 +25,9 @@
   let seeking = false;
   let loadSeq = 0;
   let skipCount = 0;
+  let loadingId = null;     // 読み込み中の曲（用意した再生用URLを片付けないための印）
+  let rescued = false;      // 今の曲を読み直したか
+  let watchTimer;
   const urls = new Map();   // id -> 再生用URL（今の曲と次の曲だけ持つ）
 
   /* ---------- 保存 ---------- */
@@ -303,17 +306,19 @@
     const nextId = neighbour(1, true);
     try { if (nextId) await urlFor(nextId); } catch { /* 再生時に改めて知らせる */ }
     for (const [id, url] of urls) {
-      if (id !== currentId && id !== neighbour(1, true)) { URL.revokeObjectURL(url); urls.delete(id); }
+      if (id !== currentId && id !== loadingId && id !== neighbour(1, true)) { URL.revokeObjectURL(url); urls.delete(id); }
     }
   }
   async function load(id, play, time = 0) {
     const t = byId(id);
     if (!t) return;
     const seq = ++loadSeq;
+    loadingId = id;
     try {
       const url = urls.get(id) || await urlFor(id);
       if (seq !== loadSeq) return;
       currentId = id;
+      rescued = false;
       heard = 0; lastTime = 0; counted = false;
       audio.src = url;
       if (time) audio.addEventListener('loadedmetadata', () => { if (seq === loadSeq) audio.currentTime = time; }, { once: true });
@@ -332,6 +337,46 @@
   function start() {
     closeVideo();
     audio.play().catch((e) => { if (e.name === 'NotAllowedError') toast('再生ボタンを押してください'); });
+    watch();
+  }
+  // 再生中の表示なのに時間が進まないときは、曲を読み直す
+  function watch() {
+    clearTimeout(watchTimer);
+    const id = currentId, at = audio.currentTime;
+    watchTimer = setTimeout(() => {
+      if (id === currentId && !audio.paused && !seeking && audio.currentTime === at) rescue();
+    }, 4000);
+  }
+  async function rescue() {
+    const id = currentId, t = byId(id), seq = loadSeq, at = audio.currentTime || 0;
+    if (!t) return;
+    const code = `${audio.error ? `E${audio.error.code}` : '停止'}・R${audio.readyState}・N${audio.networkState}`;
+    if (rescued) {
+      audio.pause();
+      toast(`「${t.title}」を再生できませんでした（${t.quality || '形式不明'}・${code}）`, null, 12000);
+      return false;
+    }
+    rescued = true;
+    try {
+      const file = await getFile(id), bytes = await file.arrayBuffer();
+      if (!bytes.byteLength) throw new Error('empty');
+      const type = (await Formats.quality(new Blob([bytes]))).type || file.type;
+      if (seq !== loadSeq) return true;
+      const old = urls.get(id), url = URL.createObjectURL(new Blob([bytes], { type }));
+      urls.set(id, url);
+      lastTime = at;
+      audio.src = url;
+      if (at) audio.addEventListener('loadedmetadata', () => { if (seq === loadSeq) audio.currentTime = at; }, { once: true });
+      start();
+      if (old) URL.revokeObjectURL(old);
+      return true;
+    } catch {
+      if (seq === loadSeq) {
+        audio.pause();
+        toast(`「${t.title}」の保存データを読めませんでした。一度削除して、追加し直してください`, null, 12000);
+      }
+      return false;
+    }
   }
   function toggle() { audio.paused ? start() : audio.pause(); }
   function next() { const id = neighbour(1, true); if (id) load(id, true); }
@@ -385,9 +430,10 @@
     const id = neighbour(1, repeat === 'all');
     if (id) load(id, true); else renderPlayer();
   };
-  audio.onerror = () => {
+  audio.onerror = async () => {
     if (!currentId || !audio.getAttribute('src')) return;
-    toast('この曲は再生できませんでした');
+    const seq = loadSeq;
+    if (await rescue() !== false || seq !== loadSeq) return;
     renderPlayer();
     if (++skipCount < queue.length) { const id = neighbour(1, false); if (id) load(id, true); }
   };
