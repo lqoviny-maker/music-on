@@ -25,8 +25,8 @@
     <section id="viewLibrary">
       <ul class="list" id="folderList"></ul>
       <ul class="list" id="songList"></ul>
-      <p class="empty" id="emptySearch">当てはまる曲がありません。</p>
-      <p class="empty" id="emptyTracks">下の「追加」から、FLAC・MP3・M4A・WAV・CAFを入れられます。入れた曲は通信なしで再生できます。</p>
+      <p class="empty" id="emptySearch" hidden>当てはまる曲がありません。</p>
+      <p class="empty" id="emptyTracks" hidden>下の「追加」から、FLAC・MP3・M4A・WAV・CAFを入れられます。入れた曲は通信なしで再生できます。</p>
     </section>
 
     <section id="viewMix" hidden>
@@ -231,7 +231,7 @@
   <dialog class="sheet" id="linkSheet">
     <form class="stack" id="linkForm">
       <label for="linkUrl">YouTubeのURL</label>
-      <input type="url" class="input" id="linkUrl" required>
+      <input type="text" inputmode="url" autocapitalize="off" autocomplete="off" class="input" id="linkUrl" required>
       <label for="linkTitle">タイトル（省略可）</label>
       <input type="text" class="input" id="linkTitle">
       <div class="pair"><button type="button" class="btn" data-close>閉じる</button><button type="submit" class="btn btn--primary">保存</button></div>
@@ -251,12 +251,17 @@
   <script src="scenes/core.js"></script>
   <script src="scenes/list.js"></script>
   <script>
-    // 一覧にある風景を順番に読み込み、最後にアプリ本体を始める（読めない風景があっても止まらない）
-    for (const src of [...SCENE_FILES.map((f) => `scenes/${f}.js`), 'app.js']) {
-      const s = document.createElement('script');
-      s.src = src; s.async = false;
-      document.body.append(s);
-    }
+    // 一覧にある風景を順番に読み込んでから、アプリ本体を始める。
+    // 読めない風景があっても、通信が遅くても、4秒たったら始める（残りは読めしだい加わる）
+    (() => {
+      const load = (src, ordered) => new Promise((done) => {
+        const s = document.createElement('script');
+        s.src = src; s.async = !ordered; s.onload = s.onerror = done;
+        document.body.append(s);
+      });
+      const all = Promise.all((window.SCENE_FILES || []).map((f) => load(`scenes/${f}.js`, true)));
+      Promise.race([all, new Promise((r) => setTimeout(r, 4000))]).then(() => load('app.js'));
+    })();
   </script>
 </body>
 </html>

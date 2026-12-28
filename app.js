@@ -5,7 +5,7 @@
   const audio = $('audio');
   const LINKS_KEY = 'musicon_links';
   const STATE_KEY = 'musicon_state';
-  const VERSION = 16;       // sw.js の番号とそろえる
+  const VERSION = 17;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
@@ -122,10 +122,22 @@
     undoAction = undo;
     $('toastUndo').hidden = !undo;
     try { $('toast').hidePopover(); } catch { /* 未表示・未対応 */ }
+    // 画面（dialog）を開いている間は、その中に置かないと「元に戻す」が押せない
+    const host = [...$$('dialog[open]')].at(-1) || document.body;
+    if ($('toast').parentNode !== host) host.append($('toast'));
     try { $('toast').showPopover(); } catch { /* 未対応 */ }   // 開いている画面より手前に出す
     $('toast').classList.add('is-on');
     toastTimer = setTimeout(hideToast, time);
   }
+  // 知らせを置いた画面が閉じたら外へ移す。知らせが出ている間に画面を開いたら中へ移す
+  function moveToast() {
+    if (!$('toast').classList.contains('is-on')) return;
+    const host = [...$$('dialog[open]')].at(-1) || document.body;
+    if ($('toast').parentNode === host) return;
+    host.append($('toast'));
+    try { $('toast').showPopover(); } catch { /* 未対応 */ }
+  }
+  new MutationObserver(moveToast).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
   function hideToast() {
     $('toast').classList.remove('is-on');
     try { $('toast').hidePopover(); } catch { /* 未表示・未対応 */ }
@@ -1245,7 +1257,8 @@
   $('linkAdd').onclick = () => $('linkSheet').showModal();
   $('linkForm').onsubmit = (e) => {
     e.preventDefault();
-    const vid = videoId($('linkUrl').value.trim());
+    const text = $('linkUrl').value.trim(), url = text.match(/(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtu\.be)\/\S+/i)?.[0];   // 共有の文章ごと貼っても、URLだけを取り出す
+    const vid = videoId(url && !/^https?:/i.test(url) ? 'https://' + url : url || text);
     if (!vid) return toast('YouTube動画のURLを入れてください');
     const links = readJSON(LINKS_KEY, []);
     if (links.some((l) => l.videoId === vid)) return toast('このリンクは保存済みです');
@@ -1297,13 +1310,20 @@
   }
   (async () => {
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-      // 新しい版の準備ができたら、使っていないときに自動で切り替える
-      const updating = !!navigator.serviceWorker.controller;
-      navigator.serviceWorker.addEventListener('controllerchange', () => {
-        const busy = !audio.paused || picked || document.querySelector('dialog[open]') || document.querySelector('.js-add').disabled || backupBusy || $('restoreBtn').disabled;
-        if (updating && !busy) location.reload(); else if (updating) toast('新しい版があります。次に開いたときに切り替わります');
-      });
-      navigator.serviceWorker.register('sw.js').catch(() => toast('オフラインの準備ができませんでした'));
+      // 新しい版の準備ができたら、使っていないときに切り替えて読み込み直す
+      const sw = navigator.serviceWorker, updating = !!sw.controller;
+      const busy = () => !audio.paused || picked || document.querySelector('dialog[open]') || document.querySelector('.js-add').disabled || backupBusy || $('restoreBtn').disabled;
+      sw.addEventListener('controllerchange', () => { if (updating && !busy()) location.reload(); });
+      sw.register('sw.js').then((reg) => {
+        const use = () => { if (updating && reg.waiting && !busy()) reg.waiting.postMessage('use-new-version'); };
+        reg.addEventListener('updatefound', () => reg.installing?.addEventListener('statechange', () => {
+          if (!updating || !reg.waiting) return;
+          if (busy()) toast('新しい版があります。再生を止めると切り替わります'); else use();
+        }));
+        audio.addEventListener('pause', () => setTimeout(use, 1500));
+        document.addEventListener('visibilitychange', () => { if (!document.hidden) use(); });
+        use();
+      }).catch(() => toast('オフラインの準備ができませんでした'));
     }
     showTab('Library');
     try {

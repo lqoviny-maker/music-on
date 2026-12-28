@@ -29,7 +29,7 @@
     return ((h ^ h >>> 16) >>> 0) / 2 ** 32;
   }
   // 重みが大きい曲ほど選ばれやすい抽選
-  const pick = (list, weight, seed, n) => list
+  const pick = (list, weight, seed, n) => n <= 0 ? [] : list
     .map((t) => ({ t, key: Math.pow(random(seed + t.id) || 1e-9, 1 / Math.max(weight(t), 1e-3)) }))
     .sort((a, b) => b.key - a.key).slice(0, n).map((x) => x.t);
   const mixUp = (list, seed) => [...list].sort((a, b) => random(seed + 'x' + a.id) - random(seed + 'x' + b.id));
@@ -39,14 +39,14 @@
   function daily(tracks, plays, now = Date.now(), size = 25) {
     const start = dayStart(now), seed = 'daily' + seedOf(start), stat = new Map();
     for (const p of plays) {
-      if (p.at >= start) continue;
+      if (!(p.at < start)) continue;   // 日時が壊れた記録も除く
       const s = stat.get(p.id) || { score: 0, last: 0, count: 0 };
       s.score += 0.5 ** ((start - p.at) / (30 * DAY)); s.last = Math.max(s.last, p.at); s.count++;
       stat.set(p.id, s);
     }
     const score = (t) => (stat.get(t.id)?.score || 0) + (t.fav ? 3 : 0);
     const chosen = new Set();
-    const take = (list, weight, n) => pick(list.filter((t) => !chosen.has(t)), weight, seed, n).forEach((t) => chosen.add(t));
+    const take = (list, weight, n) => pick(list.filter((t) => !chosen.has(t)), weight, seed, Math.min(n, size - chosen.size)).forEach((t) => chosen.add(t));
     take(tracks.filter((t) => score(t) > 0), (t) => 1 + score(t), Math.round(size * .5));                      // よく聴く曲・お気に入り
     take(tracks.filter((t) => stat.has(t.id) && start - stat.get(t.id).last > 14 * DAY), (t) => stat.get(t.id).count, Math.round(size * .25)); // しばらく聴いていない曲
     take(tracks.filter((t) => (stat.get(t.id)?.count || 0) <= 1), () => 1, Math.round(size * .25));             // まだあまり聴いていない曲
@@ -62,7 +62,7 @@
     const weight = new Map();
     let matched = 0;
     for (const p of plays) {
-      if (p.at >= begin) continue;
+      if (!(p.at < begin)) continue;
       const s = slot(p.at), gap = Math.abs(s.band - here.band);
       let w = .05;
       if (gap === 0) { w = s.day === here.day ? 4 : weekend(s.day) === weekend(here.day) ? 2 : 1; matched++; }

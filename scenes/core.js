@@ -70,6 +70,7 @@
   const made = new Map();
   function thumb(name) {
     if (!ALL.has(name)) name = 'highway';
+    if (!ALL.has(name)) return '';
     if (!made.has(name)) {
       const c = layer(144, 144);
       ALL.get(name).make(144, 144, seed(name))(c, 12.4);
@@ -91,7 +92,7 @@
     // 描けない風景があったら、首都高に切り替える
     const safe = (work) => { try { work(); } catch (e) { console.error(name, e); if (name !== 'highway') { name = 'highway'; build(); } } };
     const frame = () => { if (draw) safe(() => { g.globalAlpha = 1; draw(g, performance.now() / 1000); }); };
-    const build = () => safe(() => { draw = ALL.get(name).make(W, H, seed(name)); });
+    const build = () => safe(() => { if (!ALL.has(name)) { draw = null; return; } draw = ALL.get(name).make(W, H, seed(name)); });
     return {
       show(next) { const resized = size(); if (next !== name || resized || !draw) { name = next; build(); } frame(); },
       play() { clearInterval(timer); if (!still.matches) timer = setInterval(() => { if (!document.hidden) { if (size()) build(); frame(); } }, 80); },
