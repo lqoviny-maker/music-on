@@ -193,10 +193,8 @@
       return toast(`「${t.title}」を読み込めませんでした`);
     }
     if ('mediaSession' in navigator) {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: t.title, artist: 'ミュージックオン',
-        artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }]
-      });
+      // 画像を渡すとロック画面いっぱいに表示されるため、曲名だけにする
+      navigator.mediaSession.metadata = new MediaMetadata({ title: t.title, artist: 'ミュージックオン' });
     }
     renderTracks(); renderPlayer(); renderTime();
     if (play) saveState();
@@ -223,7 +221,7 @@
   }
 
   audio.onplay = audio.onpause = () => { renderPlayer(); saveState(); };
-  audio.onplaying = () => { skipCount = 0; };
+  audio.onplaying = () => { skipCount = 0; setMediaButtons(); };
   audio.ontimeupdate = audio.onloadedmetadata = renderTime;
   audio.onended = () => {
     if (repeat === 'one') { audio.currentTime = 0; return start(); }
@@ -257,14 +255,19 @@
   };
   document.addEventListener('visibilitychange', () => { if (document.hidden && currentId) saveState(); });
 
-  if ('mediaSession' in navigator) {
+  // iPhoneでは再生が始まってから登録しないと「10秒送り」になることがあるため、再生のたびに呼ぶ
+  function setMediaButtons() {
+    if (!('mediaSession' in navigator)) return;
     const on = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch { /* 未対応 */ } };
     on('play', start);
     on('pause', () => audio.pause());
     on('previoustrack', prev);
     on('nexttrack', next);
+    on('seekbackward', null);
+    on('seekforward', null);
     on('seekto', (d) => { audio.currentTime = d.seekTime; });
   }
+  setMediaButtons();
 
   /* ---------- 追加・編集・削除 ---------- */
   function probe(file) {   // 再生できるかを確かめ、長さを調べる
