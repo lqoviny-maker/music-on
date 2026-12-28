@@ -1,5 +1,5 @@
 // ファイルを直してGitHubに上げたら、この番号を1つ増やすと端末側も更新されます
-const VERSION = 1;
+const VERSION = 2;
 const PREFIX = 'musicon-';
 const CACHE = PREFIX + VERSION;
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];

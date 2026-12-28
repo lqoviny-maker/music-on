@@ -97,7 +97,7 @@
     $('emptyTracks').hidden = list.length > 0;
     $('emptyTracks').textContent = all.length
       ? '当てはまる曲がありません。'
-      : '「ファイル」アプリなどにあるMP3・M4A・WAVを追加すると、通信なしで再生できます。';
+      : '「ファイル」アプリなどにあるMP3・M4A・WAV・CAFを追加すると、通信なしで再生できます。';
     $('trackList').replaceChildren(...list.map((t) => {
       const li = el('li', 'row' + (t.id === currentId ? ' is-current' : ''));
       const main = el('button', 'row__main');
@@ -271,12 +271,81 @@
     return new Promise((resolve) => {
       const a = new Audio(), url = URL.createObjectURL(file);
       const done = (r) => { clearTimeout(timer); a.onerror = a.onloadedmetadata = null; a.removeAttribute('src'); URL.revokeObjectURL(url); resolve(r); };
-      const timer = setTimeout(() => done({ ok: true, duration: 0 }), 5000);
+      const timer = setTimeout(() => done({ ok: true, duration: 0 }), 3000);
       a.preload = 'metadata';
       a.onloadedmetadata = () => done({ ok: true, duration: Number.isFinite(a.duration) ? a.duration : 0 });
       a.onerror = () => done({ ok: false });
       a.src = url;
     });
+  }
+  // CAF（iPhoneの録音など）の中身を、音質を変えずにWAVかAACの入れ物へ移す
+  async function convertCaf(file) {
+    const view = async (from, to) => new DataView(await file.slice(from, to).arrayBuffer());
+    const tag = (v, o) => String.fromCharCode(...new Uint8Array(v.buffer, o, 4));
+    if (tag(await view(0, 8), 0) !== 'caff') return null;
+    let desc, pakt, data;
+    for (let pos = 8; pos + 12 <= file.size;) {
+      const h = await view(pos, pos + 12), type = tag(h, 0), start = pos + 12;
+      const size = Number(h.getBigInt64(4));
+      const end = size < 0 ? file.size : Math.min(start + size, file.size);  // -1 は「最後まで」
+      if (type === 'desc') desc = await view(start, end);
+      if (type === 'pakt') pakt = await view(start, end);
+      if (type === 'data') data = [start + 4, end];
+      pos = end;
+    }
+    if (!desc || !data) return null;
+    const rate = desc.getFloat64(0), format = tag(desc, 8), flags = desc.getUint32(12);
+    const channels = desc.getUint32(24), bits = desc.getUint32(28), frame = desc.getUint32(16);
+
+    if (format === 'lpcm') {
+      const width = bits / 8, isFloat = flags & 1, little = flags & 2;
+      if (![2, 3, 4, 8].includes(width) || frame !== width * channels) return null;
+      let body = file.slice(...data);
+      if (!little) {
+        const b = new Uint8Array(await body.arrayBuffer());
+        for (let i = 0; i + width <= b.length; i += width) b.subarray(i, i + width).reverse();
+        body = b;
+      }
+      const bytes = data[1] - data[0], w = new DataView(new ArrayBuffer(44));
+      const text = (o, s) => [...s].forEach((c, i) => w.setUint8(o + i, c.charCodeAt(0)));
+      text(0, 'RIFF'); w.setUint32(4, 36 + bytes, true); text(8, 'WAVEfmt ');
+      w.setUint32(16, 16, true); w.setUint16(20, isFloat ? 3 : 1, true); w.setUint16(22, channels, true);
+      w.setUint32(24, rate, true); w.setUint32(28, rate * frame, true);
+      w.setUint16(32, frame, true); w.setUint16(34, bits, true);
+      text(36, 'data'); w.setUint32(40, bytes, true);
+      return new Blob([w, body], { type: 'audio/wav' });
+    }
+
+    const rateIndex = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000].indexOf(rate);
+    if (format === 'aac ' && pakt && rateIndex >= 0 && channels <= 2) {
+      const src = new Uint8Array(await file.slice(...data).arrayBuffer());
+      const count = Number(pakt.getBigInt64(0)), out = [];
+      let p = 24, at = 0;
+      for (let i = 0; i < count && p < pakt.byteLength; i++) {
+        let size = 0, b;
+        do { b = pakt.getUint8(p++); size = size * 128 + (b & 127); } while (b & 128 && p < pakt.byteLength);
+        if (at + size > src.length) break;
+        const n = size + 7;
+        out.push(new Uint8Array([0xFF, 0xF1, 0x40 | rateIndex << 2, channels << 6 | n >> 11, n >> 3 & 255, (n & 7) << 5 | 0x1F, 0xFC]),
+          src.subarray(at, at + size));
+        at += size;
+      }
+      return out.length ? new Blob(out, { type: 'audio/aac' }) : null;
+    }
+    return null;
+  }
+  // 保存する形にする。CAFはそのまま再生できればそのまま、だめなら入れ物を替える
+  async function prepare(file) {
+    if (!/\.caf$/i.test(file.name)) return { blob: file, info: await probe(file) };
+    const caf = file.slice(0, file.size, 'audio/x-caf');
+    const native = new Audio().canPlayType('audio/x-caf') ? await probe(caf) : { ok: false };
+    if (native.ok && native.duration) return { blob: caf, info: native };
+    const blob = await convertCaf(file).catch(() => null);
+    if (blob) {
+      const info = await probe(blob);
+      if (info.ok) return { blob, info };
+    }
+    return { blob: caf, info: native };
   }
   $('addBtn').onclick = () => $('fileInput').click();
   $('fileInput').onchange = async (e) => {
@@ -286,19 +355,20 @@
     $('addBtn').disabled = true;
     for (const [i, file] of files.entries()) {
       $('addBtn').textContent = `追加中 ${i + 1} / ${files.length}`;
-      if (alive().some((t) => t.fileName === file.name && t.size === file.size)) { dup++; continue; }
-      const info = await probe(file);
+      if (alive().some((t) => t.fileName === file.name && (t.sourceSize ?? t.size) === file.size)) { dup++; continue; }
+      const { blob, info } = await prepare(file);
       if (!info.ok) { bad++; continue; }
       const t = {
         id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
         title: file.name.replace(/\.[^.]+$/, ''), fileName: file.name,
-        size: file.size, duration: info.duration, fav: false, addedAt: Date.now() + i
+        size: blob.size, sourceSize: file.size, duration: info.duration, fav: false, addedAt: Date.now() + i
       };
       try {
-        await putTrack(t, file);
+        await putTrack(t, blob);
         tracks.push(t);
         if (queue.length) queue.push(t.id);
         added++;
+        renderTracks();
       } catch (err) {
         if (err && err.name === 'QuotaExceededError') { full = true; break; }
         bad++;
@@ -306,7 +376,7 @@
     }
     e.target.value = '';
     $('addBtn').disabled = false;
-    $('addBtn').textContent = '音声ファイルを追加';
+    $('addBtn').textContent = '音声ファイルを追加（複数可）';
     renderTracks();
     const msg = [];
     if (added) msg.push(`${added}曲を追加しました`);
