@@ -55,16 +55,39 @@
       req.onerror = () => reject(req.error);
     });
   }
+  // iPhoneでは起動直後に返事が来ないことがあるので、待ちすぎずにやり直す
+  async function openStore() {
+    for (let i = 0; i < 3; i++) {
+      const got = await Promise.race([openDB(), new Promise((r) => setTimeout(r, 4000))]);
+      if (got) return got;
+    }
+    throw new Error('timeout');
+  }
   function run(stores, mode, work) {
     return new Promise((resolve, reject) => {
       const tx = db.transaction(stores, mode);
       const req = work(...stores.map((s) => tx.objectStore(s)));
       tx.oncomplete = () => resolve(req && req.result);
-      tx.onerror = tx.onabort = () => reject(tx.error);
+      let cause;
+      tx.onerror = (e) => { cause = e.target.error; };
+      tx.onabort = () => reject(cause || tx.error || new Error('保存できませんでした'));
     });
   }
   const putMeta = (t) => run(['tracks'], 'readwrite', (s) => s.put(t));
-  const putTrack = (t, blob) => run(['tracks', 'files'], 'readwrite', (m, f) => { m.put(t); f.put(blob, t.id); });
+  async function putTrack(t, blob) {
+    // 音声だけを先に保存する（曲の情報と同時だと、Safariでは断られたときに処理が止まったままになる）
+    const put = (body) => run(['files'], 'readwrite', (f) => f.put(body, t.id));
+    try { await put(blob); } catch (e) {
+      if (e?.name === 'QuotaExceededError') throw e;
+      // ファイルのままの保存を断るiPhoneがあるので、中身のデータとして保存し直す
+      await put({ type: blob.type, bytes: await blob.arrayBuffer() });
+    }
+    await putMeta(t);
+  }
+  async function getFile(id) {
+    const f = await run(['files'], 'readonly', (s) => s.get(id));
+    return !f || f instanceof Blob ? f : new Blob([f.bytes], { type: f.type });
+  }
   const putPlaylist = (p) => run(['playlists'], 'readwrite', (s) => s.put(p));
   const purge = (id) => run(['tracks', 'files'], 'readwrite', (m, f) => { m.delete(id); f.delete(id); });
 
@@ -78,7 +101,7 @@
 
 
   let toastTimer, undoAction = null;
-  function toast(text, undo = null) {
+  function toast(text, undo = null, time = undo ? 6000 : 3500) {
     clearTimeout(toastTimer);
     $('toastText').textContent = text;
     undoAction = undo;
@@ -86,7 +109,7 @@
     try { $('toast').hidePopover(); } catch { /* 未表示・未対応 */ }
     try { $('toast').showPopover(); } catch { /* 未対応 */ }   // 開いている画面より手前に出す
     $('toast').classList.add('is-on');
-    toastTimer = setTimeout(hideToast, undo ? 6000 : 3500);
+    toastTimer = setTimeout(hideToast, time);
   }
   function hideToast() {
     $('toast').classList.remove('is-on');
@@ -268,7 +291,7 @@
   }
   async function urlFor(id) {
     if (!urls.has(id)) {
-      const blob = await run(['files'], 'readonly', (s) => s.get(id));
+      const blob = await getFile(id);
       if (!blob) throw new Error('no file');
       if (!urls.has(id)) urls.set(id, URL.createObjectURL(blob));
     }
@@ -346,7 +369,11 @@
   audio.onplay = audio.onpause = () => { renderPlayer(); saveState(); };
   audio.onplaying = () => { skipCount = 0; setMediaButtons(); };
   audio.ontimeupdate = () => { countPlay(); renderTime(); };
-  audio.onloadedmetadata = renderTime;
+  audio.onloadedmetadata = () => {
+    const t = byId(currentId);
+    if (t && !t.duration && Number.isFinite(audio.duration)) { t.duration = audio.duration; putMeta(t).catch(() => {}); }
+    renderTime();
+  };
   audio.onended = () => {
     countPlay();
     if (repeat === 'one') {
@@ -411,45 +438,46 @@
       a.src = url;
     });
   }
-  $('addBtn').onclick = () => $('fileInput').click();
+  const setAdd = (text, disabled) => { for (const b of $$('.js-add')) { b.textContent = text; b.disabled = disabled; } };
+  for (const b of $$('.js-add')) b.onclick = () => $('fileInput').click();
   $('fileInput').onchange = async (e) => {
     const files = [...e.target.files];
     if (!files.length) return;
-    let added = 0, dup = 0, bad = 0, full = false;
-    $('addBtn').disabled = true;
+    if (!db) return toast('保存場所を開けていません。アプリを完全に閉じて、開き直してください');
+    let added = 0, dup = 0, full = false;
+    const unknown = [], failed = [];
     for (const [i, file] of files.entries()) {
-      $('addBtn').textContent = `${i + 1}/${files.length}`;
+      setAdd(`${i + 1}/${files.length}`, true);
       if (alive().some((t) => t.fileName === file.name && (t.sourceSize ?? t.size) === file.size)) { dup++; continue; }
-      const { blob, info } = await Formats.prepare(file, probe);
-      if (!info.ok) { bad++; continue; }
-      const q = await Formats.quality(blob).catch(() => ({ label: '' }));
-      const t = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        title: file.name.replace(/\.[^.]+$/, ''), fileName: file.name,
-        size: blob.size, sourceSize: file.size, duration: info.duration || q.duration || 0,
-        quality: q.label, lossless: !!q.lossless, fav: false, addedAt: Date.now() + i
-      };
       try {
+        const { blob, q, ok, duration } = await Formats.prepare(file, probe);
+        if (!ok) { unknown.push(file.name); continue; }
+        const t = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          title: file.name.replace(/\.[^.]+$/, ''), fileName: file.name,
+          size: blob.size, sourceSize: file.size, duration,
+          quality: q.label, lossless: !!q.lossless, fav: false, addedAt: Date.now() + i
+        };
         await putTrack(t, blob);
         tracks.push(t);
         if (queue.length && source === 'all') { queue.push(t.id); order.push(t.id); }
         added++;
         render();
       } catch (err) {
-        if (err && err.name === 'QuotaExceededError') { full = true; break; }
-        bad++;
+        if (err?.name === 'QuotaExceededError') { full = true; break; }
+        failed.push(`${file.name}（${err?.name || '不明'}）`);
       }
     }
     e.target.value = '';
-    $('addBtn').disabled = false;
-    $('addBtn').textContent = '曲を追加';
+    setAdd('曲を追加', false);
     render();
     const msg = [];
     if (added) msg.push(`${added}曲を追加しました`);
     if (dup) msg.push(`${dup}曲は追加済みです`);
-    if (bad) msg.push(`${bad}件は再生できない形式でした`);
+    if (unknown.length) msg.push(`対応していない形式：${unknown[0]}${unknown.length > 1 ? ` ほか${unknown.length - 1}件` : ''}`);
+    if (failed.length) msg.push(`読み込みか保存に失敗：${failed[0]}${failed.length > 1 ? ` ほか${failed.length - 1}件` : ''}`);
     if (full) msg.push('端末の空き容量が足りません');
-    toast(msg.join('。'));
+    toast(msg.join('。'), null, unknown.length || failed.length || full ? 12000 : 3500);
     if (added) keepStorage();
   };
   const keepStorage = () => navigator.storage?.persist?.().catch(() => {});
@@ -724,7 +752,7 @@
     $('backupFiles').hidden = true;
     try {
       const data = { tracks: alive(), playlists, plays, links: readJSON(LINKS_KEY, []) };
-      const files = await Backup.make(data, (id) => run(['files'], 'readonly', (s) => s.get(id)), (p) => { b.textContent = `準備中 ${p}%`; });
+      const files = await Backup.make(data, getFile, (p) => { b.textContent = `準備中 ${p}%`; });
       // iPhoneの保存画面はボタンを押した直後しか開けないため、準備のあとに保存ボタンを出す
       $('backupFiles').replaceChildren(el('p', 'caption', files.length > 1
         ? `大きいので${files.length}個に分けました。全部保存してください。`
@@ -884,7 +912,7 @@
   async function fillQuality() {
     for (const t of alive().filter((x) => x.quality == null)) {
       try {
-        const q = await Formats.quality(await run(['files'], 'readonly', (s) => s.get(t.id)));
+        const q = await Formats.quality(await getFile(t.id));
         t.quality = q.label; t.lossless = !!q.lossless;
         await putMeta(t);
       } catch { /* 表示だけなので省く */ }
@@ -895,16 +923,16 @@
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       navigator.serviceWorker.register('sw.js').catch(() => toast('オフラインの準備ができませんでした'));
     }
+    showTab('Library');
     try {
-      db = await openDB();
+      db = await openStore();
       const all = await run(['tracks'], 'readonly', (s) => s.getAll());
       for (const t of all.filter((x) => x.deleted)) purge(t.id).catch(() => {});
       playlists = (await run(['playlists'], 'readonly', (s) => s.getAll())).sort((a, b) => a.createdAt - b.createdAt);
       plays = await run(['plays'], 'readonly', (s) => s.getAll());
       tracks = all.filter((x) => !x.deleted).sort((a, b) => a.addedAt - b.addedAt);
     } catch {
-      $('addBtn').disabled = true;
-      toast('端末に保存できません。プライベートブラウズを切ってください');
+      toast('保存場所を開けませんでした。アプリを完全に閉じて、開き直してください', null, 12000);
     }
     const st = readJSON(STATE_KEY, {});
     shuffle = !!st.shuffle;

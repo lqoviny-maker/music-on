@@ -127,34 +127,35 @@
       const v = await read(blob, at + 8, at + 26);
       const word = v.getUint32(10), rate = word >>> 12, bits = (word >>> 4 & 31) + 1;
       const samples = (word & 15) * 2 ** 32 + v.getUint32(14);
-      return { label: `FLAC ${bits}bit/${khz(rate)}`, lossless: true, duration: rate ? samples / rate : 0 };
+      return { label: `FLAC ${bits}bit/${khz(rate)}`, lossless: true, type: TYPES.flac, duration: rate ? samples / rate : 0 };
     }
     const v = await read(blob, 0, 4096);
     if (tag(v, 0) === 'RIFF' && tag(v, 8) === 'WAVE') {
       for (let p = 12; p + 24 <= v.byteLength; p += 8 + v.getUint32(p + 4, true)) {
-        if (tag(v, p) === 'fmt ') return { label: `WAV ${v.getUint16(p + 22, true)}bit/${khz(v.getUint32(p + 12, true))}`, lossless: true };
+        if (tag(v, p) === 'fmt ') return { label: `WAV ${v.getUint16(p + 22, true)}bit/${khz(v.getUint32(p + 12, true))}`, lossless: true, type: TYPES.wav, duration: blob.size / v.getUint32(p + 16, true) };
       }
     }
-    if (tag(v, 4) === 'ftyp') return { label: 'M4A' };
-    if (tag(v, 0) === 'caff') return { label: 'CAF' };
-    if (tag(v, 0).startsWith('ID3') || (v.byteLength > 1 && v.getUint8(0) === 255 && (v.getUint8(1) & 6))) return { label: 'MP3' };
+    if (tag(v, 4) === 'ftyp') return { label: 'M4A', type: TYPES.m4a };
+    if (tag(v, 0) === 'caff') return { label: 'CAF', type: TYPES.caf };
+    if (tag(v, 0).startsWith('ID3') || (v.byteLength > 1 && v.getUint8(0) === 255 && (v.getUint8(1) & 0xE6) > 0xE0)) return { label: 'MP3', type: TYPES.mp3 };
+    if (v.byteLength > 1 && v.getUint8(0) === 255 && (v.getUint8(1) & 0xF6) === 0xF0) return { label: 'AAC', type: TYPES.aac };
     return { label: '' };
   }
 
-  // 保存する形にする。CAFは入れ物を替え、できない形式はそのまま再生できるか試す
+  // 保存する形にする。拡張子ではなく中身で形式を見分け、CAFは再生しやすい入れ物に移す
   async function prepare(file, probe) {
-    const ext = extOf(file.name);
-    if (ext === 'caf') {
-      const blob = await convertCaf(file).catch(() => null);
-      if (blob) {
-        const info = await probe(blob);
-        if (info.ok) return { blob, info };
-      }
+    let blob = file, start = await flacStart(file);
+    let q = await quality(file);
+    if (q.label === 'CAF') {
+      const moved = await convertCaf(file).catch(() => null);
+      if (moved) { blob = moved; q = await quality(moved); }
     }
-    const at = await flacStart(file).catch(() => -1);
-    const blob = at >= 0 ? file.slice(at, file.size, TYPES.flac)
-      : TYPES[ext] && (!file.type || ext === 'caf') ? file.slice(0, file.size, TYPES[ext]) : file;
-    return { blob, info: await probe(blob) };
+    if (start > 0 || (q.type && blob.type !== q.type)) blob = blob.slice(Math.max(start, 0), blob.size, q.type);
+    else if (!q.type && !blob.type && TYPES[extOf(file.name)]) blob = blob.slice(0, blob.size, TYPES[extOf(file.name)]);
+    const info = await probe(blob);
+    // 端末が一時的に確認を断ることがあるので、中身が正しい形式と分かっていれば追加する
+    const known = !!q.type && q.label !== 'CAF';
+    return { blob, q, ok: info.ok || known, duration: info.duration || q.duration || 0 };
   }
 
   const extFor = (blob, name) => ({ 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac',
