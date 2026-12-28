@@ -281,18 +281,71 @@
       a.src = url;
     });
   }
-  // CAF（iPhoneの録音など）の中身を、音質を変えずにWAVかAACの入れ物へ移す
+  // AACの設定値。ファイルに書かれていればそれを使い（HE-AACなど）、なければ標準のAAC-LCとして作る
+  function aacConfig(kuki, format, rate, channels) {
+    for (let p = 0, end = kuki ? kuki.byteLength : 0; p + 2 < end;) {
+      const tag = kuki.getUint8(p++);
+      let len = 0, b;
+      do { b = kuki.getUint8(p++); len = len * 128 + (b & 127); } while (b & 128 && p < end);
+      if (tag === 3) p += 3;
+      else if (tag === 4) p += 13;
+      else if (tag === 5) {
+        const bytes = [...new Uint8Array(kuki.buffer, p, Math.min(len, end - p))];
+        while (bytes.length > 5 && bytes.at(-1) === 0) bytes.pop();
+        return bytes.length >= 2 ? bytes : null;
+      } else p += len;
+    }
+    const i = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000].indexOf(rate);
+    return format === 'aac ' && i >= 0 && channels <= 2 ? [2 << 3 | i >> 1, (i & 1) << 7 | channels << 3] : null;
+  }
+  function makeM4a(body, sizes, config, rate, channels, frames) {
+    const u16 = (n) => [n >> 8 & 255, n & 255], u32 = (n) => [...u16(n >>> 16), ...u16(n)];
+    const text = (t) => [...t].map((c) => c.charCodeAt(0)), zero = (n) => Array(n).fill(0);
+    const box = (type, ...parts) => { const b = parts.flat(); return [...u32(b.length + 8), ...text(type), ...b]; };
+    const PER = 40, total = sizes.length, time = u32(total * frames), chunks = Math.ceil(total / PER), rest = total % PER;
+    const matrix = [1 << 16, 0, 0, 0, 1 << 16, 0, 0, 0, 1 << 30].flatMap(u32);
+    const esds = box('esds', zero(4), [3, 23 + config.length, 0, 1, 0], [4, 15 + config.length, 0x40, 0x15], zero(11), [5, config.length], config, [6, 1, 2]);
+    const runs = [];
+    if (total >= PER) runs.push([1, PER, 1]);
+    if (rest) runs.push([chunks, rest, 1]);
+    const ftyp = box('ftyp', text('M4A '), u32(0), text('M4A mp42isom'));
+    const moov = (first) => {
+      const offsets = [];
+      for (let i = 0, at = first; i < total; i++) { if (i % PER === 0) offsets.push(at); at += sizes[i]; }
+      return box('moov',
+        box('mvhd', zero(12), u32(rate), time, u32(1 << 16), u16(256), zero(10), matrix, zero(24), u32(2)),
+        box('trak',
+          box('tkhd', u32(7), zero(8), u32(1), zero(4), time, zero(12), u16(256), zero(2), matrix, zero(8)),
+          box('mdia',
+            box('mdhd', zero(12), u32(rate), time, u16(0x55C4), zero(2)),
+            box('hdlr', zero(8), text('soun'), zero(13)),
+            box('minf', box('smhd', zero(8)),
+              box('dinf', box('dref', zero(4), u32(1), box('url ', u32(1)))),
+              box('stbl',
+                box('stsd', zero(4), u32(1), box('mp4a', zero(6), u16(1), zero(8), u16(channels), u16(16), zero(4), u32(rate * 65536), esds)),
+                box('stts', zero(4), u32(1), u32(total), u32(frames)),
+                box('stsc', zero(4), u32(runs.length), runs.flat().flatMap(u32)),
+                box('stsz', zero(8), u32(total), sizes.flatMap(u32)),
+                box('stco', zero(4), u32(offsets.length), offsets.flatMap(u32)))))));
+    };
+    const length = sizes.reduce((n, x) => n + x, 0);
+    const start = ftyp.length + moov(0).length + 8;
+    const head = new Uint8Array([...ftyp, ...moov(start), ...u32(length + 8), ...text('mdat')]);
+    return new Blob([head, body.slice(0, length)], { type: 'audio/mp4' });
+  }
+  // CAF（iPhoneの録音など）の中身を、音質を変えずにWAVかM4Aの入れ物へ移す
   async function convertCaf(file) {
     const view = async (from, to) => new DataView(await file.slice(from, to).arrayBuffer());
     const tag = (v, o) => String.fromCharCode(...new Uint8Array(v.buffer, o, 4));
     if (tag(await view(0, 8), 0) !== 'caff') return null;
-    let desc, pakt, data;
+    let desc, pakt, kuki, data;
     for (let pos = 8; pos + 12 <= file.size;) {
       const h = await view(pos, pos + 12), type = tag(h, 0), start = pos + 12;
       const size = Number(h.getBigInt64(4));
       const end = size < 0 ? file.size : Math.min(start + size, file.size);  // -1 は「最後まで」
       if (type === 'desc') desc = await view(start, end);
       if (type === 'pakt') pakt = await view(start, end);
+      if (type === 'kuki') kuki = await view(start, end);
       if (type === 'data') data = [start + 4, end];
       pos = end;
     }
@@ -319,36 +372,30 @@
       return new Blob([w, body], { type: 'audio/wav' });
     }
 
-    const rateIndex = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000].indexOf(rate);
-    if (format === 'aac ' && pakt && rateIndex >= 0 && channels <= 2) {
-      const src = new Uint8Array(await file.slice(...data).arrayBuffer());
-      const count = Number(pakt.getBigInt64(0)), out = [];
-      let p = 24, at = 0;
-      for (let i = 0; i < count && p < pakt.byteLength; i++) {
+    if (['aac ', 'aach', 'aacp'].includes(format) && pakt) {
+      const count = Number(pakt.getBigInt64(0)), sizes = [];
+      const limit = data[1] - data[0];
+      for (let p = 24, at = 0; sizes.length < count && p < pakt.byteLength;) {
         let size = 0, b;
         do { b = pakt.getUint8(p++); size = size * 128 + (b & 127); } while (b & 128 && p < pakt.byteLength);
-        if (at + size > src.length) break;
-        const n = size + 7;
-        out.push(new Uint8Array([0xFF, 0xF1, 0x40 | rateIndex << 2, channels << 6 | n >> 11, n >> 3 & 255, (n & 7) << 5 | 0x1F, 0xFC]),
-          src.subarray(at, at + size));
-        at += size;
+        if ((at += size) > limit) break;
+        sizes.push(size);
       }
-      return out.length ? new Blob(out, { type: 'audio/aac' }) : null;
+      const config = aacConfig(kuki, format, rate, channels);
+      return sizes.length && config ? makeM4a(file.slice(...data), sizes, config, rate, channels, desc.getUint32(20) || 1024) : null;
     }
     return null;
   }
-  // 保存する形にする。CAFはそのまま再生できればそのまま、だめなら入れ物を替える
+  // 保存する形にする。CAFは入れ物を替え、できない形式はそのまま再生できるか試す
   async function prepare(file) {
     if (!/\.caf$/i.test(file.name)) return { blob: file, info: await probe(file) };
     const caf = file.slice(0, file.size, 'audio/x-caf');
-    const native = new Audio().canPlayType('audio/x-caf') ? await probe(caf) : { ok: false };
-    if (native.ok && native.duration) return { blob: caf, info: native };
     const blob = await convertCaf(file).catch(() => null);
     if (blob) {
       const info = await probe(blob);
       if (info.ok) return { blob, info };
     }
-    return { blob: caf, info: native };
+    return { blob: caf, info: await probe(caf) };
   }
   $('addBtn').onclick = () => $('fileInput').click();
   $('fileInput').onchange = async (e) => {
