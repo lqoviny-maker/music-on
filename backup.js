@@ -66,11 +66,12 @@
     return out;
   }
 
-  async function open(file) {
+  // ZIPの目次を読み、中のファイルを取り出せるようにする
+  async function unzip(file) {
     const from = Math.max(0, file.size - 65557), tail = new DataView(await file.slice(from).arrayBuffer());
     let e = tail.byteLength - 22;
     while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
-    if (e < 0) throw new Error('not a backup');
+    if (e < 0) throw new Error('not a zip');
     const count = tail.getUint16(e + 10, true), at = tail.getUint32(e + 16, true);
     const dir = new DataView(await file.slice(at, at + tail.getUint32(e + 12, true)).arrayBuffer());
     const entries = new Map();
@@ -91,9 +92,13 @@
       const stream = raw.stream().pipeThrough(new DecompressionStream('deflate-raw'));
       return new Response(stream, { headers: { 'Content-Type': Formats.typeFor(name) } }).blob();
     }
+    return { names: [...entries.keys()], get };
+  }
+  async function open(file) {
+    const { get } = await unzip(file);
     const data = JSON.parse(await (await get(DATA)).text());
     if (data.app !== 'musicon') throw new Error('not a backup');
     return { data, song: (id) => data.files[id] ? get(data.files[id]) : null };
   }
-  window.Backup = { make, open };
+  window.Backup = { make, open, unzip };
 })();

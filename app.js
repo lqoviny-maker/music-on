@@ -5,6 +5,7 @@
   const audio = $('audio');
   const LINKS_KEY = 'musicon_links';
   const STATE_KEY = 'musicon_state';
+  const VERSION = 10;       // sw.js の番号とそろえる
   const BACKUP_KEY = 'musicon_backup';
 
   let db;
@@ -440,14 +441,31 @@
   }
   const setAdd = (text, disabled) => { for (const b of $$('.js-add')) { b.textContent = text; b.disabled = disabled; } };
   for (const b of $$('.js-add')) b.onclick = () => $('fileInput').click();
+  // ZIPなら中の曲を1つずつ取り出す（フォルダごと圧縮したものをまとめて追加できる）
+  async function expand(file) {
+    if (!/\.zip$/i.test(file.name) && file.type !== 'application/zip') return [file];
+    try {
+      const { names, get } = await Backup.unzip(file);
+      return names.filter((n) => !n.endsWith('/') && !/(^|\/)(__MACOSX\/|\.)|\.json$/.test(n)).map((n) => {
+        const name = n.split('/').pop();
+        return { name, read: async () => { const b = await get(n); return new File([b], name, { type: b.type }); } };
+      });
+    } catch { return [file]; }
+  }
   $('fileInput').onchange = async (e) => {
-    const files = [...e.target.files];
+    let files = [...e.target.files];
     if (!files.length) return;
     if (!db) return toast('保存場所を開けていません。アプリを完全に閉じて、開き直してください');
     let added = 0, dup = 0, full = false;
     const unknown = [], failed = [];
-    for (const [i, file] of files.entries()) {
+    setAdd('準備中', true);
+    files = (await Promise.all(files.map(expand))).flat();
+    for (const [i, item] of files.entries()) {
       setAdd(`${i + 1}/${files.length}`, true);
+      let file = item;
+      if (item.read) {
+        try { file = await item.read(); } catch { failed.push(item.name); continue; }
+      }
       if (alive().some((t) => t.fileName === file.name && (t.sourceSize ?? t.size) === file.size)) { dup++; continue; }
       try {
         const { blob, q, ok, duration } = await Formats.prepare(file, probe);
@@ -743,6 +761,7 @@
     const last = readJSON(BACKUP_KEY, null), size = alive().reduce((n, t) => n + t.size, 0);
     $('backupInfo').textContent = `今の大きさ：約${fmtSize(size)}　前回の保存：` + (last ? new Date(last).toLocaleDateString('ja-JP') : 'まだありません');
     $('backupBtn').disabled = backupBusy || !alive().length;
+    $('version').textContent = `バージョン ${VERSION}`;
     renderLinks();
   }
   let backupBusy = false;
@@ -921,6 +940,12 @@
   }
   (async () => {
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+      // 新しい版の準備ができたら、使っていないときに自動で切り替える
+      const updating = !!navigator.serviceWorker.controller;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        const busy = !audio.paused || document.querySelector('dialog[open]') || document.querySelector('.js-add').disabled || backupBusy || $('restoreBtn').disabled;
+        if (updating && !busy) location.reload(); else if (updating) toast('新しい版があります。次に開いたときに切り替わります');
+      });
       navigator.serviceWorker.register('sw.js').catch(() => toast('オフラインの準備ができませんでした'));
     }
     showTab('Library');

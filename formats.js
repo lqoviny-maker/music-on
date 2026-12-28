@@ -154,7 +154,7 @@
     else if (!q.type && !blob.type && TYPES[extOf(file.name)]) blob = blob.slice(0, blob.size, TYPES[extOf(file.name)]);
     const info = await probe(blob);
     // 端末が一時的に確認を断ることがあるので、中身が正しい形式と分かっていれば追加する
-    const known = !!q.type && q.label !== 'CAF';
+    const known = !!q.type && (q.label !== 'CAF' || !!new Audio().canPlayType(TYPES.caf));
     return { blob, q, ok: info.ok || known, duration: info.duration || q.duration || 0 };
   }
 

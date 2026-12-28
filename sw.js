@@ -1,5 +1,5 @@
-// ファイルを直してGitHubに上げたら、この番号を1つ増やすと端末側も更新されます
-const VERSION = 9;
+// ファイルを直してGitHubに上げたら、この番号を1つ増やすと端末側も更新されます（app.jsのVERSIONも同じ番号にする）
+const VERSION = 10;
 const PREFIX = 'musicon-';
 const CACHE = PREFIX + VERSION;
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'icons.js', 'formats.js', 'mix.js', 'backup.js', 'dot.woff2', 'cassette.png', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
