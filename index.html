@@ -18,27 +18,40 @@
 <body>
   <main class="app">
     <header class="header">
-      <h1 id="pageTitle">ミックス</h1>
+      <h1 id="pageTitle">曲</h1>
       <span class="caption" id="summary"></span>
     </header>
 
-    <section id="viewMix">
-      <div id="mixHome">
-        <div class="cards" id="mixCards"></div>
+    <section id="viewLibrary">
+      <div id="folders">
+        <ul class="folders" id="folderTop"></ul>
         <h2>プレイリスト</h2>
         <ul class="list" id="playlistList"></ul>
-        <p class="empty" id="emptyPlaylists">下の「プレイリストを作る」から、曲を自由に分けられます。</p>
+        <p class="empty" id="emptyPlaylists">まだありません。下の「作る」から作れます。</p>
+        <div id="artistBlock">
+          <h2>アーティスト</h2>
+          <ul class="list" id="artistList"></ul>
+        </div>
       </div>
-      <div id="listDetail" hidden>
-        <p class="caption" id="detailSub"></p>
-        <ul class="list" id="detailTracks"></ul>
-        <p class="empty" id="emptyDetail"></p>
+      <div id="searchResult" hidden>
+        <ul class="list" id="searchList"></ul>
+        <p class="empty" id="emptySearch">当てはまる曲がありません。</p>
+      </div>
+      <p class="empty" id="emptyTracks">下の「曲を追加」から、FLAC・MP3・M4A・WAV・CAFを入れられます。入れた曲は通信なしで再生できます。</p>
+    </section>
+
+    <section id="viewMix" hidden>
+      <div class="cards" id="mixCards"></div>
+      <div id="recentBlock">
+        <h2>最近追加した曲</h2>
+        <ul class="list" id="recentList"></ul>
       </div>
     </section>
 
-    <section id="viewLibrary" hidden>
-      <ul class="list" id="trackList"></ul>
-      <p class="empty" id="emptyTracks"></p>
+    <section id="viewDetail" hidden>
+      <p class="caption" id="detailSub"></p>
+      <ul class="list" id="detailTracks"></ul>
+      <p class="empty" id="emptyDetail"></p>
     </section>
 
     <section id="viewRanking" hidden>
@@ -73,8 +86,9 @@
 
   <!-- 操作はすべて画面の下に集める -->
   <div class="bottom" id="bottom">
-    <div class="dock" data-dock="mixHome" hidden>
-      <button type="button" class="btn btn--grow" id="playlistNew">プレイリストを作る</button>
+    <div class="dock" data-dock="library" hidden>
+      <input type="search" class="input" id="searchInput" placeholder="曲名で検索" aria-label="曲名・アーティストで検索">
+      <button type="button" class="btn" id="playlistNew" aria-label="プレイリストを作る">作る</button>
       <button type="button" class="btn btn--primary js-add">曲を追加</button>
     </div>
     <div class="dock" data-dock="detail" hidden>
@@ -82,11 +96,6 @@
       <button type="button" class="btn btn--icon" id="detailMenu" data-icon="more" aria-label="名前の変更と削除"></button>
       <button type="button" class="btn btn--grow" id="detailEdit"></button>
       <button type="button" class="btn btn--primary btn--grow" id="detailPlay">再生</button>
-    </div>
-    <div class="dock" data-dock="library" hidden>
-      <input type="search" class="input" id="searchInput" placeholder="曲名で検索" aria-label="曲名で検索">
-      <button type="button" class="btn btn--icon" id="favFilter" data-icon="star" aria-label="お気に入りだけ表示" aria-pressed="false"></button>
-      <button type="button" class="btn btn--primary js-add">曲を追加</button>
     </div>
     <div class="dock" data-dock="ranking" hidden>
       <button type="button" class="btn btn--icon" id="rankPrev" data-icon="back" aria-label="前の期間"></button>
@@ -108,15 +117,15 @@
     </div>
 
     <nav class="nav" aria-label="メニュー">
-      <button type="button" data-tab="Mix"><i data-icon="cassette"></i>ミックス</button>
       <button type="button" data-tab="Library"><i data-icon="note"></i>曲</button>
+      <button type="button" data-tab="Mix"><i data-icon="cassette"></i>ミックス</button>
       <button type="button" data-tab="Ranking"><i data-icon="ranking"></i>ランキング</button>
       <button type="button" data-tab="More"><i data-icon="more"></i>その他</button>
     </nav>
   </div>
 
   <dialog class="full" id="playerSheet" aria-label="プレイヤー">
-    <div class="full__art" id="fullArt"><span class="cassette" id="cassette" aria-hidden="true"></span></div>
+    <button type="button" class="full__art" id="fullArt" aria-label="背景を変える"><canvas id="scene"></canvas><span class="full__label" id="sceneLabel" hidden></span></button>
     <div class="full__info">
       <p class="full__title" id="nowTitle"></p>
       <p class="caption" id="nowQuality"></p>
@@ -141,6 +150,8 @@
     <form method="dialog" class="stack" id="editForm" tabindex="-1" autofocus>
       <label for="editTitle">曲名</label>
       <input type="text" class="input" id="editTitle" required>
+      <label for="editArtist">アーティスト</label>
+      <input type="text" class="input" id="editArtist" placeholder="未設定">
       <p class="caption" id="editInfo"></p>
       <p class="sheet__head">入れるプレイリスト</p>
       <div class="checks" id="editPlaylists"></div>
@@ -152,9 +163,22 @@
   <dialog class="sheet" id="pickSheet">
     <form method="dialog" class="stack" id="pickForm">
       <p class="sheet__head" id="pickHead"></p>
+      <button type="button" class="btn js-add" id="pickFiles">スマホのファイルから追加</button>
       <div class="checks" id="pickList"></div>
       <input type="search" class="input" id="pickSearch" placeholder="曲名で検索" aria-label="曲名で検索">
       <div class="pair"><button type="button" class="btn" data-close>閉じる</button><button type="submit" class="btn btn--primary">保存</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="sortSheet">
+    <form method="dialog" class="stack" id="sortForm" tabindex="-1" autofocus>
+      <p class="sheet__head" id="sortHead"></p>
+      <label class="check"><input type="checkbox" id="sortAll"><span>全部選ぶ</span></label>
+      <div class="checks" id="sortList"></div>
+      <label for="sortTo">入れるプレイリスト</label>
+      <select class="input" id="sortTo"></select>
+      <input type="text" class="input" id="sortName" aria-label="新しいプレイリスト名" placeholder="新しいプレイリスト名">
+      <div class="pair"><button type="button" class="btn" data-close id="sortSkip">あとで</button><button type="submit" class="btn btn--primary">入れる</button></div>
     </form>
   </dialog>
 
@@ -186,6 +210,7 @@
   <script src="icons.js"></script>
   <script src="formats.js"></script>
   <script src="mix.js"></script>
+  <script src="scenes.js"></script>
   <script src="backup.js"></script>
   <script src="app.js"></script>
 </body>
