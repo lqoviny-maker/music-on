@@ -4,7 +4,8 @@
   const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((n) => (n + .5) / 16);
   const TAU = Math.PI * 2;
   const rnd = (seed) => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
-  const layer = (W, H) => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c.getContext('2d'); };
+  let soft = false;   // 画面が消えていても描けるよう、GPUを使わずに描く
+  const layer = (W, H) => { const c = document.createElement('canvas'); c.width = W; c.height = H; return c.getContext('2d', soft ? { willReadFrequently: true } : undefined); };
   const R = (g, x, y, w, h, c) => { g.fillStyle = c; g.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); };
   const mod = (a, b) => (a % b + b) % b;
 
@@ -79,6 +80,22 @@
     return made.get(name);
   }
 
+  // ロック画面用：正方形の絵を1コマずつ画像にする。描けなかったときは空を返す
+  function filmstrip(name, size = 150, zoom = 4) {
+    const quiet = (work) => { soft = true; try { return work(); } catch (e) { console.error(name, e); return ''; } finally { soft = false; } };
+    return quiet(() => {
+      const small = layer(size, size), big = layer(size * zoom, size * zoom), draw = ALL.get(name).make(size, size, seed(name));
+      big.imageSmoothingEnabled = false;
+      return (t) => quiet(() => {
+        small.globalAlpha = 1;
+        draw(small, t);
+        if (!small.getImageData(size >> 1, size >> 1, 1, 1).data[3]) return '';
+        big.drawImage(small.canvas, 0, 0, size * zoom, size * zoom);
+        return big.canvas.toDataURL();
+      });
+    }) || (() => '');
+  }
+
   // 画面に貼り付けて動かす。1ドット＝画面の2px
   function player(canvas) {
     const g = canvas.getContext('2d'), still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -101,7 +118,7 @@
     };
   }
   window.Scenes = {
-    add, player, choices, thumb,
+    add, player, choices, thumb, filmstrip,
     title: (name) => ALL.get(name).title,
     get names() { return [...ALL.keys()]; },
     kit: { BAYER, TAU, rnd, layer, R, mod, sky, disc, puff, sprite, stars, fall, flakes, glow, ridge, roofTri, person, bush, GREEN, chochin }
