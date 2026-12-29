@@ -20,13 +20,21 @@
     <header class="header">
       <h1 id="pageTitle">曲</h1>
       <span class="caption" id="summary"></span>
+      <button type="button" class="showmini" id="miniShow" aria-label="再生中の曲を表示" hidden><span class="reel" aria-hidden="true"></span></button>
     </header>
 
     <section id="viewLibrary">
       <ul class="list" id="folderList"></ul>
       <ul class="list" id="songList"></ul>
-      <p class="empty" id="emptySearch" hidden>当てはまる曲がありません。</p>
       <p class="empty" id="emptyTracks" hidden>下の「追加」から、FLAC・MP3・M4A・WAV・CAFを入れられます。入れた曲は通信なしで再生できます。</p>
+    </section>
+
+    <section id="viewSearch" hidden>
+      <p class="empty" id="searchHint">曲名・アーティスト・プレイリストの名前で探せます。ひらがな・カタカナ、大文字・小文字の違いは気にせず入力できます。</p>
+      <ul class="list" id="searchFolders"></ul>
+      <p class="caption note" id="searchCount" hidden></p>
+      <ul class="list" id="searchList"></ul>
+      <p class="empty" id="emptySearch" hidden>当てはまる曲がありません。</p>
     </section>
 
     <section id="viewMix" hidden>
@@ -80,16 +88,19 @@
   <!-- 操作はすべて画面の下に集める -->
   <div class="bottom" id="bottom">
     <div class="dock dock--two" data-dock="library" hidden>
-      <div class="segment" role="group" aria-label="表示する一覧">
-        <button type="button" data-seg="playlist">プレイリスト</button>
-        <button type="button" data-seg="artist">アーティスト</button>
-        <button type="button" data-seg="all">すべての曲</button>
-      </div>
+      <button type="button" class="btn js-pick" id="libraryPick">曲を選択する</button>
       <div class="dock__row">
-        <label class="search"><i data-icon="search"></i><input type="search" class="input" id="searchInput" placeholder="曲を検索" aria-label="曲名・アーティストで検索"></label>
-        <button type="button" class="btn js-pick" id="libraryPick">選択</button>
+        <div class="segment" role="group" aria-label="表示する一覧">
+          <button type="button" data-seg="playlist">プレイリスト</button>
+          <button type="button" data-seg="artist">アーティスト</button>
+          <button type="button" data-seg="all">すべての曲</button>
+        </div>
         <button type="button" class="btn btn--primary" id="addOpen">追加</button>
       </div>
+    </div>
+    <div class="dock" data-dock="search" hidden>
+      <label class="search"><i data-icon="search"></i><input type="search" class="input" id="searchInput" placeholder="曲・アーティストを検索" aria-label="曲・アーティスト・プレイリストを検索"></label>
+      <button type="button" class="btn js-pick" id="searchPick" hidden>選択</button>
     </div>
     <div class="dock dock--two" data-dock="detail" hidden>
       <label class="search" id="detailFind" hidden><i data-icon="search"></i><input type="search" class="input" id="detailSearch" placeholder="この中から検索" aria-label="この一覧の中から検索"></label>
@@ -109,7 +120,8 @@
         <button type="button" class="btn btn--icon" id="pickDown" data-icon="lower" aria-label="選んだ曲を下へ"></button>
       </div>
       <div class="dock__row">
-        <button type="button" class="btn btn--primary btn--grow" id="pickMove">移動・追加</button>
+        <button type="button" class="btn btn--primary btn--grow" id="pickCopy">コピー</button>
+        <button type="button" class="btn btn--grow" id="pickMove">移動</button>
         <button type="button" class="btn btn--grow" id="pickOut">外す</button>
         <button type="button" class="btn btn--danger btn--grow" id="pickDelete">削除</button>
       </div>
@@ -131,11 +143,13 @@
       </button>
       <button type="button" class="icon-btn js-play" aria-label="再生"></button>
       <button type="button" class="icon-btn js-next" data-icon="next" aria-label="次の曲"></button>
+      <button type="button" class="icon-btn mini__close" id="miniClose" data-icon="close" aria-label="再生バーを消す"></button>
     </div>
 
     <nav class="nav" aria-label="メニュー">
-      <button type="button" data-tab="Library"><i data-icon="note"></i>曲</button>
       <button type="button" data-tab="Mix"><i data-icon="cassette"></i>ミックス</button>
+      <button type="button" data-tab="Search"><i data-icon="search"></i>検索</button>
+      <button type="button" data-tab="Library" class="nav__main"><i data-icon="note"></i>曲</button>
       <button type="button" data-tab="Ranking"><i data-icon="ranking"></i>ランキング</button>
       <button type="button" data-tab="More"><i data-icon="more"></i>その他</button>
     </nav>
@@ -198,13 +212,10 @@
   <dialog class="sheet" id="moveSheet">
     <div class="stack" tabindex="-1" autofocus>
       <p class="sheet__head" id="moveHead"></p>
-      <div class="segment" role="group" aria-label="入れ方" id="moveMode">
-        <button type="button" data-move="move" aria-pressed="true">移動する</button>
-        <button type="button" data-move="copy" aria-pressed="false">両方に入れる</button>
-      </div>
+      <p class="caption" id="moveNote"></p>
       <ul class="list checks" id="moveList"></ul>
       <button type="button" class="btn" id="moveNew">新しいプレイリストを作って入れる</button>
-      <button type="button" class="btn" id="moveSkip" data-close>閉じる</button>
+      <div class="pair"><button type="button" class="btn" id="moveSkip" data-close>閉じる</button><button type="button" class="btn btn--primary" id="moveGo">入れる</button></div>
     </div>
   </dialog>
 

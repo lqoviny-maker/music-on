@@ -5,7 +5,7 @@
   const audio = $('audio');
   const LINKS_KEY = 'musicon_links';
   const STATE_KEY = 'musicon_state';
-  const VERSION = 17;       // sw.js の番号とそろえる
+  const VERSION = 18;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
@@ -227,10 +227,10 @@
     if (!list) opened = null;
     if (picked) for (const id of picked) if (!byId(id)) picked.delete(id);
     document.body.classList.toggle('picking', !!picked);
-    for (const n of ['Mix', 'Library', 'Ranking', 'More']) $('view' + n).hidden = !!opened || n !== tab;
+    for (const n of ['Mix', 'Search', 'Library', 'Ranking', 'More']) $('view' + n).hidden = !!opened || n !== tab;
     $('viewDetail').hidden = !opened;
-    $('pageTitle').textContent = opened ? list.title : { Mix: 'ミックス', Library: '曲', Ranking: 'ランキング', More: 'その他' }[tab];
-    if (opened) renderDetail(list); else ({ Mix: renderMix, Library: renderLibrary, Ranking: renderRanking, More: renderMore })[tab]();
+    $('pageTitle').textContent = opened ? list.title : { Mix: 'ミックス', Search: '検索', Library: '曲', Ranking: 'ランキング', More: 'その他' }[tab];
+    if (opened) renderDetail(list); else ({ Mix: renderMix, Search: renderSearch, Library: renderLibrary, Ranking: renderRanking, More: renderMore })[tab]();
     if (picked) renderPick();
     const dock = picked ? 'pick' : opened ? 'detail' : tab.toLowerCase();
     for (const d of $$('[data-dock]')) d.hidden = d.dataset.dock !== dock;
@@ -249,7 +249,11 @@
     render();
     scrollTo(0, 0);
   }
-  for (const b of $$('[data-tab]')) b.onclick = () => { opened = null; picked = null; showTab(b.dataset.tab); };
+  for (const b of $$('[data-tab]')) b.onclick = () => {
+    opened = null; picked = null;
+    showTab(b.dataset.tab);
+    if (tab === 'Search' && !searching()) $('searchInput').focus();
+  };
 
   /* ---------- 画像 ---------- */
   const hash = (text) => [...text].reduce((h, c) => (h * 31 + c.codePointAt(0)) >>> 0, 7);
@@ -315,17 +319,15 @@
   }
   const searching = () => !!$('searchInput').value.trim();
   function renderLibrary() {
-    const has = alive().length > 0, songs = searching() || seg === 'all';
+    const has = alive().length > 0, songs = seg === 'all';
     $('emptyTracks').hidden = has;
     $('folderList').hidden = !has || songs;
     $('songList').hidden = !has || !songs;
-    $('emptySearch').hidden = true;
     $('libraryPick').hidden = !has || !songs;
-    for (const b of $$('[data-seg]')) b.setAttribute('aria-pressed', String(b.dataset.seg === seg && !searching()));
+    for (const b of $$('[data-seg]')) b.setAttribute('aria-pressed', String(b.dataset.seg === seg));
     if (songs) {
-      const list = searching() ? visible() : alive(), from = searching() ? 'filter' : 'all';
-      $('emptySearch').hidden = !has || list.length > 0;
-      $('songList').replaceChildren(...list.map((t) => trackRow(t, () => playFrom(ids(list), t.id, from))));
+      const list = alive();
+      $('songList').replaceChildren(...list.map((t) => trackRow(t, () => playFrom(ids(list), t.id, 'all'))));
     } else if (seg === 'artist') {
       const groups = artists();
       $('folderList').replaceChildren(...(groups.length ? groups.map((a) => folderRow('artist:' + a.key, a.name, `アーティスト・${a.tracks.length}曲`))
@@ -338,17 +340,37 @@
     }
   }
   for (const b of $$('[data-seg]')) b.onclick = () => {
-    seg = b.dataset.seg; $('searchInput').value = '';
+    seg = b.dataset.seg;
     writeJSON(VIEW_KEY, seg);
     render(); scrollTo(0, 0);
   };
-  $('searchInput').oninput = () => { renderLibrary(); scrollTo(0, 0); };
+  // 検索の画面：曲だけでなく、名前の合うプレイリストとアーティストも出す
+  function renderSearch() {
+    const on = searching(), q = plain($('searchInput').value), found = visible();
+    const folders = !on || picked ? [] : [
+      ...playlists.filter((p) => plain(p.name).includes(q)).map((p) => folderRow(p.id, p.name, `プレイリスト・${minutes(listOf(p.id).tracks)}`)),
+      ...artists().filter((a) => plain(a.name).includes(q)).map((a) => folderRow('artist:' + a.key, a.name, `アーティスト・${a.tracks.length}曲`))
+    ];
+    $('searchHint').hidden = on;
+    $('searchFolders').replaceChildren(...folders);
+    $('searchCount').hidden = !found.length;
+    $('searchCount').textContent = `曲 ${found.length}件`;
+    $('emptySearch').hidden = !on || found.length + folders.length > 0;
+    $('searchPick').hidden = !found.length;
+    $('searchList').replaceChildren(...found.map((t) => trackRow(t, () => playFrom(ids(found), t.id, 'filter'))));
+  }
+  $('searchInput').oninput = () => { render(); scrollTo(0, 0); };
   for (const id of ['searchInput', 'detailSearch']) $(id).onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); };
   $('addOpen').onclick = () => $('addSheet').showModal();
   function trackRow(t, onclick) {
     const li = row(t);
     if (picked) {
-      const main = trackButton(t, () => { picked.has(t.id) ? picked.delete(t.id) : picked.add(t.id); render(); });
+      const main = trackButton(t, () => {   // 曲が多くても軽いよう、押した行だけ描き直す
+        picked.has(t.id) ? picked.delete(t.id) : picked.add(t.id);
+        li.classList.toggle('is-picked', picked.has(t.id));
+        main.setAttribute('aria-pressed', String(picked.has(t.id)));
+        renderPick();
+      });
       const tick = el('span', 'tick');
       tick.innerHTML = icon('check');
       li.classList.toggle('is-picked', picked.has(t.id));
@@ -367,9 +389,9 @@
   // 今の画面に並んでいる曲
   function shownTracks() {
     if (opened) { const q = plain($('detailSearch').value); return listOf(opened).tracks.filter((t) => matches(t, q)); }
-    return tab === 'Library' && searching() ? visible() : alive();
+    return tab === 'Search' ? visible() : alive();
   }
-  const canPick = () => !!opened || (tab === 'Library' && (searching() || seg === 'all'));
+  const canPick = () => !!opened || tab === 'Search' || (tab === 'Library' && seg === 'all');
   function startPick(list = []) { picked = new Set(list); render(); }
   function endPick() { picked = null; render(); }
   // 長押しでも選択を始められる
@@ -390,9 +412,9 @@
     const n = picked.size, p = playlistById(opened), all = shownTracks();
     $('pageTitle').textContent = n ? `${n}曲を選択中` : '曲を選んでください';
     $('pickAll').textContent = all.length && all.every((t) => picked.has(t.id)) ? '全部はずす' : '全部選ぶ';
-    for (const id of ['pickMove', 'pickOut', 'pickDelete', 'pickUp', 'pickDown']) $(id).disabled = !n;
-    for (const id of ['pickOut', 'pickUp', 'pickDown']) $(id).hidden = !p;
-    $('pickMove').textContent = p ? '移動・追加' : 'リストに入れる';
+    for (const id of ['pickCopy', 'pickMove', 'pickOut', 'pickDelete', 'pickUp', 'pickDown']) $(id).disabled = !n;
+    for (const id of ['pickMove', 'pickOut', 'pickUp', 'pickDown']) $(id).hidden = !p;
+    $('pickCopy').textContent = p ? 'コピー' : 'リストに入れる';
   }
   for (const b of $$('.js-pick')) b.onclick = () => startPick();
   $('pickEnd').onclick = endPick;
@@ -403,6 +425,7 @@
   };
   // 見えている順に並べた、選択中の曲
   const pickedIds = () => { const seen = ids(alive()).filter((id) => picked.has(id)), list = opened ? ids(listOf(opened).tracks).filter((id) => picked.has(id)) : seen; return [...new Set([...list, ...seen])]; };
+  $('pickCopy').onclick = () => openMove(pickedIds());
   $('pickMove').onclick = () => openMove(pickedIds(), { from: playlistById(opened) });
   $('pickOut').onclick = () => {
     const p = playlistById(opened), before = p.trackIds, n = picked.size;
@@ -425,41 +448,60 @@
   $('pickUp').onclick = () => shiftPicked(-1);
   $('pickDown').onclick = () => shiftPicked(1);
 
-  // 入れるプレイリストを選ぶ。押すとすぐ入る
-  let moving = null;   // { list, from, name }
-  function openMove(list, { from = null, head = `${list.length}曲を入れるプレイリスト`, name = '', skip = '閉じる' } = {}) {
+  // 入れるプレイリストを選ぶ。いくつでも選べる。from があるときは「移動」、ないときは「コピー」
+  let moving = null;   // { list, from, name, to }
+  function openMove(list, { from = null, head = `${list.length}曲を${from ? '移動する' : '入れる'}プレイリスト`, name = '', skip = '閉じる', note = '' } = {}) {
     if (!list.length) return;
-    moving = { list, from, name, copy: false };
+    moving = { list, from, name, to: new Set() };
     $('moveHead').textContent = head;
+    $('moveNote').textContent = note + (from ? `「${from.name}」からは外れます。いくつでも選べます。` : 'いくつでも選べます。元の曲やプレイリストはそのまま残り、容量も増えません。');
     $('moveSkip').textContent = skip;
-    $('moveMode').hidden = !from;
-    setMode(false);
-    $('moveList').replaceChildren(...playlists.filter((p) => p !== from).map((p) => {
-      const li = folderRow(p.id, p.name, `${listOf(p.id).tracks.length}曲`);
+    $('moveList').replaceChildren(...playlists.filter((p) => p.id !== opened).map((p) => {
+      const inside = new Set(p.trackIds), have = list.filter((id) => inside.has(id)).length, all = have === list.length && !from;
+      const li = folderRow(p.id, p.name, all ? 'もう入っています' : `${listOf(p.id).tracks.length}曲${have ? `・${have}曲は入っています` : ''}`);
+      const main = li.firstChild, tick = el('span', 'tick');
+      tick.innerHTML = icon('check');
       li.lastChild.remove();
-      li.firstChild.onclick = () => { $('moveSheet').close(); moveTo(p); };
+      li.prepend(tick);
+      li.classList.toggle('is-off', all);
+      main.disabled = all;
+      main.setAttribute('aria-pressed', 'false');
+      main.onclick = () => {
+        const on = !moving.to.has(p);
+        on ? moving.to.add(p) : moving.to.delete(p);
+        li.classList.toggle('is-picked', on);
+        main.setAttribute('aria-pressed', String(on));
+        showGo();
+      };
+      tick.onclick = () => { if (!all) main.click(); };
       return li;
     }));
     $('moveList').hidden = !$('moveList').children.length;
+    showGo();
     $('moveSheet').showModal();
     $('moveList').scrollTop = 0;
   }
-  function setMode(copy) {
-    moving.copy = copy;
-    for (const b of $$('[data-move]')) b.setAttribute('aria-pressed', String((b.dataset.move === 'copy') === copy));
+  function showGo() {
+    const n = moving.to.size;
+    $('moveGo').disabled = !n;
+    $('moveGo').textContent = `${n > 1 ? `${n}か所に` : ''}${moving.from ? '移動する' : '入れる'}`;
   }
-  for (const b of $$('[data-move]')) b.onclick = () => setMode(b.dataset.move === 'copy');
-  $('moveNew').onclick = () => { $('moveSheet').close(); openName(null, moveTo, moving.name); };
-  function moveTo(p) {
-    const { list, from, copy } = moving, was = p.trackIds, wasFrom = from?.trackIds;
-    p.trackIds = [...new Set([...was, ...list])];
-    const moved = from && from !== p && !copy;
-    if (moved) from.trackIds = wasFrom.filter((id) => !list.includes(id));
-    const save = () => { for (const x of moved ? [p, from] : [p]) { syncQueue(x); savePlaylist(x); } };
+  $('moveGo').onclick = () => { $('moveSheet').close(); moveTo([...moving.to]); };
+  $('moveNew').onclick = () => { $('moveSheet').close(); openName(null, (p) => moveTo([...moving.to, p]), moving.name); };
+  function moveTo(targets) {
+    const { list, from } = moving, all = from ? [from, ...targets] : targets, was = all.map((p) => p.trackIds);
+    let n = 0;
+    for (const p of targets) {
+      const next = [...new Set([...p.trackIds, ...list])];
+      n = Math.max(n, next.length - p.trackIds.length);
+      p.trackIds = next;
+    }
+    if (from) from.trackIds = from.trackIds.filter((id) => !list.includes(id));
+    const save = () => { for (const p of all) syncQueue(p); render(); Promise.all(all.map(putPlaylist)).catch(() => toast('保存できませんでした')); };
     picked = null; save();
-    const n = p.trackIds.length - was.length;
-    toast(moved ? `「${p.name}」に${list.length}曲を移動しました` : n ? `「${p.name}」に${n}曲入れました` : `もう「${p.name}」に入っています`,
-      moved || n ? () => { p.trackIds = was; if (moved) from.trackIds = wasFrom; save(); } : null);
+    const where = targets.length > 1 ? `${targets.length}つのプレイリスト` : `「${targets[0].name}」`;
+    toast(from ? `${where}に${list.length}曲を移動しました` : n ? `${where}に${n}曲入れました` : `もう${where}に入っています`,
+      from || n ? () => { all.forEach((p, i) => { p.trackIds = was[i]; }); save(); } : null);
   }
 
   // すぐには消さず印だけ付け、次に起動したとき本体を消す（元に戻せるように）
@@ -475,7 +517,7 @@
   /* ---------- プレイヤーの表示 ---------- */
   function renderPlayer() {
     const t = byId(currentId), playing = !audio.paused;
-    $('mini').hidden = !t;
+    showMini();
     document.body.classList.toggle('is-playing', playing);
     if (t) {
       $('miniTitle').textContent = $('nowTitle').textContent = t.title;
@@ -493,6 +535,18 @@
     $('repeatBtn').setAttribute('aria-label', 'リピート：' + { off: 'オフ', all: '全曲', one: '1曲' }[repeat]);
     $('repeatOne').hidden = repeat !== 'one';
   }
+  /* 再生バー：再生中だけ出す。止めたあとは少し待って消える。×か下になぞると、次に自分で再生するまで消える */
+  let miniOff = false, miniIdle = true, miniTimer;
+  function showMini() {
+    const t = byId(currentId), on = !!t && !miniOff && (!audio.paused || !miniIdle);
+    $('mini').hidden = !on;
+    $('miniShow').hidden = !t || on;
+  }
+  function wakeMini() { miniOff = false; miniIdle = false; clearTimeout(miniTimer); if (audio.paused) restMini(); }
+  function restMini() { clearTimeout(miniTimer); miniTimer = setTimeout(() => { miniIdle = true; showMini(); }, 8000); }
+  function hideMini() { miniOff = true; showMini(); }
+  $('miniClose').onclick = hideMini;
+  $('miniShow').onclick = () => { wakeMini(); showMini(); openPlayer(); };
   function renderTime() {
     const d = Number.isFinite(audio.duration) ? audio.duration : (byId(currentId)?.duration || 0);
     const pos = seeking ? $('seek').value / 1000 * d : audio.currentTime;
@@ -532,7 +586,7 @@
     $('playerSheet').showModal();
     pickScene(); scene.play();
   };
-  $('playerSheet').onclose = () => { scene.stop(); $('sceneLabel').hidden = true; };
+  $('playerSheet').onclose = () => { wakeMini(); showMini(); scene.stop(); $('sceneLabel').hidden = true; };
   $('fullArt').onclick = () => {
     const { all } = Scenes.choices();
     sceneAt = (sceneAt + 1) % all.length;
@@ -544,7 +598,7 @@
   };
   $('miniOpen').onclick = openPlayer;
   $('playerClose').onclick = () => $('playerSheet').close();
-  onSwipe($('miniOpen'), { left: next, right: prev, up: openPlayer });
+  onSwipe($('miniOpen'), { left: next, right: prev, up: openPlayer, down: hideMini });
   onSwipe($('fullArt'), { left: next, right: prev, down: () => $('playerSheet').close() });
   $('nowFav').onclick = () => toggleFav(byId(currentId));
   $('nowEdit').onclick = () => openEdit(byId(currentId));
@@ -562,6 +616,7 @@
     }
   }
   function playFrom(ids, id, from) {
+    wakeMini();
     const same = id === currentId;
     if (same && source === from) return toggle();
     source = from;
@@ -697,7 +752,8 @@
   }
   audio.onseeking = () => { lastTime = audio.currentTime; };   // 早送りした分は数えない
 
-  audio.onplay = audio.onpause = () => { renderPlayer(); saveState(); };
+  audio.onplay = () => { miniIdle = false; clearTimeout(miniTimer); renderPlayer(); saveState(); };
+  audio.onpause = () => { restMini(); renderPlayer(); saveState(); };
   audio.onplaying = () => { skipCount = 0; setMediaButtons(); };
   audio.ontimeupdate = () => { countPlay(); renderTime(); };
   audio.onloadedmetadata = () => {
@@ -796,7 +852,7 @@
     if (!files.length) return;
     if (!db) return toast('保存場所を開けていません。アプリを完全に閉じて、開き直してください');
     let added = 0, fixed = 0, dup = 0, full = false;
-    const unknown = [], failed = [], fresh = [];
+    const unknown = [], failed = [], batch = [];   // batch: 今回選んだ曲（追加済みの曲も含む）
     setAdd('準備中', true);
     files = (await Promise.all(files.map(expand))).flat();
     for (const [i, item] of files.entries()) {
@@ -806,7 +862,7 @@
         try { file = await item.read(); } catch { failed.push(item.name); continue; }
       }
       const same = alive().find((t) => t.fileName === file.name && (t.sourceSize ?? t.size) === file.size);
-      if (same && !same.broken) { dup++; continue; }
+      if (same && !same.broken) { dup++; batch.push(same.id); continue; }
       try {
         const { blob, q, ok, duration } = await Formats.prepare(file, probe);
         if (!ok) { unknown.push(file.name); continue; }
@@ -817,6 +873,7 @@
           if (old) { URL.revokeObjectURL(old); urls.delete(same.id); }
           if (same.id === currentId) await load(same.id, false);
           fixed++;
+          batch.push(same.id);
           render();
           continue;
         }
@@ -830,7 +887,7 @@
         tracks.push(t);
         if (queue.length && source === 'all') { queue.push(t.id); order.push(t.id); }
         added++;
-        fresh.push(t);
+        batch.push(t.id);
         render();
       } catch (err) {
         if (err?.name === 'QuotaExceededError') { full = true; break; }
@@ -843,19 +900,21 @@
     const msg = [];
     if (added) msg.push(`${added}曲を追加しました`);
     if (fixed) msg.push(`${fixed}曲を直しました`);
-    if (dup) msg.push(`${dup}曲は追加済みです`);
+    if (dup) msg.push(`${dup}曲はアプリに入っているので、それを使います`);
     if (unknown.length) msg.push(`対応していない形式：${unknown[0]}${unknown.length > 1 ? ` ほか${unknown.length - 1}件` : ''}`);
     if (failed.length) msg.push(`読み込みか保存に失敗：${failed[0]}${failed.length > 1 ? ` ほか${failed.length - 1}件` : ''}`);
     if (full) msg.push('端末の空き容量が足りません');
-    toast(msg.join('。'), null, unknown.length || failed.length || full ? 12000 : 3500);
-    if (!added) return;
-    keepStorage();
-    const p = playlistById(importTo);
+    if (added) keepStorage();
+    const list = [...new Set(batch)], p = playlistById(importTo), bad = unknown.length || failed.length || full;
+    if (bad || !list.length) toast(msg.join('。'), null, 12000);
+    if (!list.length) return;
     if (p) {
-      p.trackIds = [...p.trackIds, ...ids(fresh)];
+      const next = [...new Set([...p.trackIds, ...list])], n = next.length - p.trackIds.length;
+      p.trackIds = next;
       $('pickSheet').close();
       syncQueue(p); savePlaylist(p);
-    } else openMove(ids(fresh), { head: `追加した${added}曲を入れるプレイリスト`, skip: 'あとで' });
+      if (!bad) toast(n ? `「${p.name}」に${n}曲入れました` : `もう「${p.name}」に入っています`);
+    } else openMove(list, { head: `選んだ${list.length}曲を入れるプレイリスト`, skip: 'あとで', note: bad ? '' : msg.join('。') + '。' });
   };
   const keepStorage = () => navigator.storage?.persist?.().catch(() => {});
 
@@ -923,6 +982,7 @@
   function playList(key) {
     const list = ids(listOf(key).tracks);
     if (!list.length) return;
+    wakeMini();
     if (source === key && list.includes(currentId)) return toggle();
     source = key;
     buildQueue(list);

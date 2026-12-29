@@ -78,6 +78,8 @@ dialog [autofocus] { outline: none; }
 }
 .header { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s4); margin-bottom: var(--s4); }
 .header .caption { flex: none; }
+.header .caption { margin-left: auto; }
+.showmini { flex: none; align-self: center; display: grid; place-items: center; min-width: 44px; min-height: 44px; margin: -8px 0 -8px calc(var(--s2) * -1); padding: 0; border: 0; background: none; }
 
 /* ドット絵風の枠（四隅が1ドット欠ける） */
 .btn, .input, .card, .segment, .mini, .sheet, .toast, .video {
@@ -171,8 +173,12 @@ dialog [autofocus] { outline: none; }
 .tick svg { width: 20px; height: 20px; }
 .is-picked .tick { background: var(--yellow); color: var(--on-bright); }
 .is-picked { background: var(--surface); }
+.row.is-off { opacity: .5; }
+#moveList .tick { margin: 0 var(--s3) 0 var(--s2); }
+.nav button { white-space: nowrap; }
+@media (max-width: 359px) { .nav button:not(.nav__main) { font-size: 10.5px; } }
 .row__main { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
-.picking .nav, .picking .mini { display: none; }
+.picking .nav, .picking .mini, .picking .showmini { display: none; }
 .picking .bottom { padding-bottom: env(safe-area-inset-bottom); }
 
 /* 下の操作部 */
@@ -188,8 +194,8 @@ dialog [autofocus] { outline: none; }
 .search i { position: absolute; z-index: 1; left: 14px; top: 50%; transform: translateY(-50%); color: var(--text-2); pointer-events: none; }
 .search svg { width: 20px; height: 20px; }
 .search .input { width: calc(100% - var(--px) * 2); padding-left: 42px; }
-.dock--two .segment { flex: none; }
-.dock--two .segment button { min-width: 0; min-height: 44px; font-size: clamp(12px, 4vw, 15px); white-space: nowrap; }
+.dock__row .segment { flex: 1; min-width: 0; }
+.dock--two .segment button { min-width: 0; min-height: 44px; font-size: clamp(11.5px, 3.6vw, 15px); white-space: nowrap; }
 .segment { flex: 1; display: flex; background: var(--surface); }
 .segment button { flex: 1; min-height: var(--touch); padding: 0; border: 0; background: none; font: 700 18px/1 var(--font); }
 .segment [aria-pressed="true"] { background: var(--violet); color: #FFF; }
@@ -197,13 +203,21 @@ dialog [autofocus] { outline: none; }
 .mini__bar { position: absolute; left: 0; right: 0; top: 0; height: 4px; background: var(--track); }
 .mini__bar span { display: block; height: 100%; width: 0; background: var(--pink); }
 .mini__open { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s3); min-height: 56px; padding: var(--s1) 0 0 var(--s3); border: 0; background: none; text-align: left; touch-action: none; }
+.mini .icon-btn { width: 48px; }
+.mini .mini__close { width: 40px; color: var(--text-2); }
+.mini__close svg { width: 16px; height: 16px; }
 .mini__title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .reel { flex: none; width: 34px; height: 34px; background: url("cassette.png") -78px -112px / 1024px auto no-repeat; image-rendering: pixelated; }   /* カセットの左の目だけを2倍で切り出す */
 .is-playing .reel { animation: reel .8s steps(4) infinite; }
 @keyframes reel { to { background-position-x: -1102px; } }
 .nav { display: flex; border-top: var(--px) solid var(--line); padding-bottom: max(calc(env(safe-area-inset-bottom) - 8px), 0px); }
 .nav button { flex: 1; min-width: 0; min-height: 56px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: var(--s1) 0; border: 0; background: none; color: var(--text-2); font: 700 12px/1.25 var(--font); }
+.nav .nav__main { flex: 1.25; margin: var(--s1) var(--s1) var(--s1); min-height: 60px; background: var(--surface); color: var(--ink); font-size: 15px;
+  box-shadow: 0 -2px 0 var(--ink), 0 2px 0 var(--ink), -2px 0 0 var(--ink), 2px 0 0 var(--ink); }
+.nav__main svg { width: 32px; height: 32px; }
 .nav [aria-current="page"] { color: var(--current); box-shadow: inset 0 4px 0 var(--pink); }
+.nav .nav__main[aria-current="page"] { background: var(--violet); color: #FFF; }
+.nav .nav__main[aria-current="page"] { box-shadow: 0 -2px 0 var(--ink), 0 2px 0 var(--ink), -2px 0 0 var(--ink), 2px 0 0 var(--ink); }
 .typing .nav, .typing .mini { display: none; }
 
 .icon-btn { position: relative; flex: none; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; background: none; }

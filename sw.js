@@ -1,5 +1,5 @@
 // ファイルを直してGitHubに上げたら、この番号を1つ増やすと端末側も更新されます（app.jsのVERSIONも同じ番号にする）
-const VERSION = 17;
+const VERSION = 18;
 // フォントや画像は大きいので、コードとは別に保存して使い回す。差し替えたときだけ、この番号を1つ増やす
 const ASSET_VERSION = 1;
 importScripts('scenes/list.js');
