@@ -5,7 +5,7 @@
   const audio = $('audio');
   const LINKS_KEY = 'musicon_links';
   const STATE_KEY = 'musicon_state';
-  const VERSION = 21;       // sw.js の番号とそろえる
+  const VERSION = 22;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';

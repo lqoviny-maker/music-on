@@ -53,6 +53,11 @@
   const GREEN = ['#1F5A48', '#2F8054', '#5FB060', '#A8DC78'];
   const chochin = (g, x, y, s, c = '#FF6B4A') => { glow(g, x, y, s * 2.6, '#FFB04D', .16); for (let i = -s; i <= s; i++) { const w = Math.sqrt(1 - (i / (s + .6)) ** 2) * s * .85; R(g, x - w, y + i, w * 2 + 1, 1, i % 3 ? c : '#C8402F'); } R(g, x - s * .4, y - s - 1, s * .8 + 1, 2, '#2A2030'); R(g, x - s * .4, y + s, s * .8 + 1, 2, '#2A2030'); };
 
+  // だ円・ななめの線・台形
+  function ell(g, cx, cy, rx, ry, c) { g.fillStyle = c; for (let y = -Math.floor(ry); y <= ry; y++) { const w = Math.round(rx * Math.sqrt(Math.max(0, 1 - (y / (ry + .5)) ** 2))); g.fillRect(Math.round(cx) - w, Math.round(cy) + y, w * 2 + 1, 1); } }
+  function line(g, x0, y0, x1, y1, c, w = 1) { const n = Math.max(1, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)))); for (let i = 0; i <= n; i++) R(g, x0 + (x1 - x0) * i / n - (w - 1) / 2, y0 + (y1 - y0) * i / n - (w - 1) / 2, w, w, c); }
+  function trap(g, y0, y1, l0, r0, l1, r1, c) { for (let y = Math.round(y0); y < y1; y++) { const k = (y - y0) / (y1 - y0), a = l0 + (l1 - l0) * k; R(g, a, y, r0 + (r1 - r0) * k - a, 1, c); } }
+
   /* ---------- 登録と選択 ---------- */
   const ALL = new Map();
   const SEASONS = ['winter', 'spring', 'summer', 'autumn'], TIMES = ['morning', 'noon', 'evening', 'night', 'midnight'];
@@ -121,6 +126,6 @@
     add, player, choices, thumb, filmstrip,
     title: (name) => ALL.get(name).title,
     get names() { return [...ALL.keys()]; },
-    kit: { BAYER, TAU, rnd, layer, R, mod, sky, disc, puff, sprite, stars, fall, flakes, glow, ridge, roofTri, person, bush, GREEN, chochin }
+    kit: { BAYER, TAU, rnd, layer, R, mod, sky, disc, puff, sprite, stars, fall, flakes, glow, ridge, roofTri, person, bush, GREEN, chochin, ell, line, trap }
   };
 })();
