@@ -167,6 +167,12 @@
 
   // 保存する形にする。拡張子ではなく中身で形式を見分け、CAFは再生しやすい入れ物に移す
   async function prepare(file, probe) {
+    // 動画なら、先に音だけを取り出す
+    const movie = await VideoSound.extract(file);
+    if (movie) {
+      if (!movie.blob) return { blob: file, q: { label: '' }, ok: false, duration: 0 };
+      file = new File([movie.blob], file.name, { type: 'audio/mp4' });
+    }
     // 最初に中身を全部読み込む。元のファイルを参照したままだと、まとめて追加したときに読めなくなることがある
     const bytes = await file.arrayBuffer();
     if (!bytes.byteLength) throw new DOMException('中身が空です', 'EmptyFile');
@@ -188,5 +194,5 @@
 
   const extFor = (blob, name) => ({ 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac',
     'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/flac': 'flac', 'audio/x-flac': 'flac', 'audio/x-caf': 'caf' })[blob.type] || extOf(name) || 'audio';
-  window.Formats = { prepare, quality, extFor, typeFor: (name) => TYPES[extOf(name)] || '' };
+  window.Formats = { prepare, makeM4a, quality, extFor, typeFor: (name) => TYPES[extOf(name)] || '' };
 })();

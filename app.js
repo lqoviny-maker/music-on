@@ -3,9 +3,8 @@
   const $ = (id) => document.getElementById(id);
   const $$ = (selector) => document.querySelectorAll(selector);
   const audio = $('audio');
-  const LINKS_KEY = 'musicon_links';
   const STATE_KEY = 'musicon_state';
-  const VERSION = 22;       // sw.js の番号とそろえる
+  const VERSION = 23;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
@@ -244,7 +243,6 @@
     render(); scrollTo(0, 0);
   }
   function showTab(name) {
-    if (tab !== name) closeVideo();
     tab = name;
     for (const b of $$('[data-tab]')) b.dataset.tab === name ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
     render();
@@ -707,7 +705,6 @@
   };
   showLockMode();
   function start() {
-    closeVideo();
     audio.play().catch((e) => { if (e.name === 'NotAllowedError') toast('再生ボタンを押してください'); });
     watch();
   }
@@ -866,8 +863,9 @@
       tester.src = url; tester.load();
     });
   }
-  const setAdd = (text, disabled) => { $('addOpen').textContent = disabled ? text : '追加'; $('addOpen').disabled = disabled; for (const b of $$('.js-add')) { b.textContent = !disabled && b.id === 'pickFiles' ? 'スマホのファイルから追加' : text; b.disabled = disabled; } };
+  const setAdd = (text, disabled) => { $('addOpen').textContent = disabled ? text : '追加'; $('addOpen').disabled = disabled; for (const b of $$('.js-add')) { b.textContent = !disabled && b.id === 'pickFiles' ? 'ファイルから追加' : !disabled && b.closest('#addSheet') ? 'ファイルから追加' : text; b.disabled = disabled; } for (const b of $$('.js-video')) b.disabled = disabled; };
   for (const b of $$('.js-add')) b.onclick = () => { importTo = b.id === 'pickFiles' ? opened : null; $('addSheet').close(); $('fileInput').click(); };
+  for (const b of $$('.js-video')) b.onclick = () => { importTo = b.id === 'pickVideo' ? opened : null; $('addSheet').close(); $('videoInput').click(); };
   // ZIPなら中の曲を1つずつ取り出す（フォルダごと圧縮したものをまとめて追加できる）
   async function expand(file) {
     if (!/\.zip$/i.test(file.name) && file.type !== 'application/zip') return [file];
@@ -879,7 +877,7 @@
       });
     } catch { return [file]; }
   }
-  $('fileInput').onchange = async (e) => {
+  $('fileInput').onchange = $('videoInput').onchange = async (e) => {
     let files = [...e.target.files];
     if (!files.length) return;
     if (!db) return toast('保存場所を開けていません。アプリを完全に閉じて、開き直してください');
@@ -934,7 +932,7 @@
     if (added) msg.push(`${added}曲を追加しました`);
     if (fixed) msg.push(`${fixed}曲を直しました`);
     if (dup) msg.push(`${dup}曲はアプリに入っているので、それを使います`);
-    if (unknown.length) msg.push(`対応していない形式：${unknown[0]}${unknown.length > 1 ? ` ほか${unknown.length - 1}件` : ''}`);
+    if (unknown.length) msg.push(`対応していない形式か、音の入っていない動画：${unknown[0]}${unknown.length > 1 ? ` ほか${unknown.length - 1}件` : ''}`);
     if (failed.length) msg.push(`読み込みか保存に失敗：${failed[0]}${failed.length > 1 ? ` ほか${failed.length - 1}件` : ''}`);
     if (full) msg.push('端末の空き容量が足りません');
     if (added) keepStorage();
@@ -1320,7 +1318,6 @@
     $('backupInfo').textContent = `今の大きさ：約${fmtSize(size)}　前回の保存：` + (last ? new Date(last).toLocaleDateString('ja-JP') : 'まだありません');
     $('backupBtn').disabled = backupBusy || !alive().length;
     $('version').textContent = `バージョン ${VERSION}`;
-    renderLinks();
   }
   let backupBusy = false;
   $('backupBtn').onclick = async () => {
@@ -1328,7 +1325,7 @@
     backupBusy = true; b.disabled = true;
     $('backupFiles').hidden = true;
     try {
-      const data = { tracks: alive(), playlists, plays, links: readJSON(LINKS_KEY, []), artistCovers: readJSON(ARTISTS_KEY, {}) };
+      const data = { tracks: alive(), playlists, plays, artistCovers: readJSON(ARTISTS_KEY, {}) };
       const files = await Backup.make(data, getFile, (p) => { b.textContent = `準備中 ${p}%`; });
       // iPhoneの保存画面はボタンを押した直後しか開けないため、準備のあとに保存ボタンを出す
       $('backupFiles').replaceChildren(el('p', 'caption', files.length > 1
@@ -1403,8 +1400,6 @@
         await run(['plays'], 'readwrite', (s) => { for (const p of fresh) s.add(p); });
         plays.push(...fresh);
         writeJSON(ARTISTS_KEY, { ...data.artistCovers, ...readJSON(ARTISTS_KEY, {}) });
-        const links = readJSON(LINKS_KEY, []);
-        writeJSON(LINKS_KEY, [...links, ...data.links.filter((l) => !links.some((x) => x.videoId === l.videoId))]);
       } catch (err) {
         if (err && err.name === 'QuotaExceededError') { full = true; break; }
         bad++;
@@ -1423,62 +1418,6 @@
     if (bad < files.length) msg.push(added ? `${added}曲と記録を戻しました` : '記録を戻しました（曲はそろっています）');
     if (missing.size) msg.push(`残り${missing.size}曲は、分けて保存した別のファイルに入っています`);
     toast(missing.size && !added ? msg.filter((m) => !m.includes('そろって')).join('。') : msg.join('。'));
-  };
-
-  /* ---------- YouTubeリンク（公式の埋め込み再生） ---------- */
-  function videoId(text) {
-    try {
-      const u = new URL(text), host = u.hostname.replace(/^(www|m|music)\./, '');
-      let id = null;
-      if (host === 'youtu.be') id = u.pathname.split('/')[1];
-      else if (host === 'youtube.com') id = u.searchParams.get('v') || (u.pathname.match(/^\/(?:shorts|live|embed)\/([^/]+)/) || [])[1];
-      return /^[\w-]{11}$/.test(id || '') ? id : null;
-    } catch { return null; }
-  }
-  function closeVideo() { $('videoBox').replaceChildren(); $('videoBox').hidden = true; }
-  function openVideo(link) {
-    if (!navigator.onLine) return toast('リンクの再生には通信が必要です');
-    audio.pause();
-    const f = document.createElement('iframe');
-    f.src = `https://www.youtube-nocookie.com/embed/${link.videoId}?playsinline=1`;
-    f.title = link.title;
-    f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
-    f.referrerPolicy = 'strict-origin-when-cross-origin';
-    f.allowFullscreen = true;
-    $('videoBox').replaceChildren(f);
-    $('videoBox').hidden = false;
-    $('videoBox').scrollIntoView({ block: 'center' });
-  }
-  function renderLinks() {
-    const links = readJSON(LINKS_KEY, []);
-    $('linkList').replaceChildren(...links.map((link) => {
-      const li = el('li', 'row'), main = el('button', 'row__main');
-      main.type = 'button';
-      main.append(el('span', 'row__title', link.title));
-      main.onclick = () => openVideo(link);
-      li.append(main,
-        button('row__btn', `${link.title}をYouTubeで開く`, () => window.open(`https://www.youtube.com/watch?v=${link.videoId}`, '_blank', 'noopener'), '=YouTubeで開く'),
-        button('row__btn', `${link.title}を削除`, () => {
-          writeJSON(LINKS_KEY, readJSON(LINKS_KEY, []).filter((l) => l.id !== link.id));
-          closeVideo(); renderLinks();
-          toast('削除しました', () => { writeJSON(LINKS_KEY, links); renderLinks(); });
-        }, '=削除'));
-      return li;
-    }));
-  }
-  $('linkAdd').onclick = () => $('linkSheet').showModal();
-  $('linkForm').onsubmit = (e) => {
-    e.preventDefault();
-    const text = $('linkUrl').value.trim(), url = text.match(/(?:https?:\/\/)?(?:[\w-]+\.)*(?:youtube\.com|youtu\.be)\/\S+/i)?.[0];   // 共有の文章ごと貼っても、URLだけを取り出す
-    const vid = videoId(url && !/^https?:/i.test(url) ? 'https://' + url : url || text);
-    if (!vid) return toast('YouTube動画のURLを入れてください');
-    const links = readJSON(LINKS_KEY, []);
-    if (links.some((l) => l.videoId === vid)) return toast('このリンクは保存済みです');
-    links.unshift({ id: String(Date.now()), videoId: vid, title: $('linkTitle').value.trim() || `YouTube動画 ${vid}` });
-    if (!writeJSON(LINKS_KEY, links)) return toast('保存できませんでした');
-    e.target.reset();
-    $('linkSheet').close();
-    renderLinks();
   };
 
   /* ---------- 起動 ---------- */

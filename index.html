@@ -26,7 +26,7 @@
     <section id="viewLibrary">
       <ul class="list" id="folderList"></ul>
       <ul class="list" id="songList"></ul>
-      <p class="empty" id="emptyTracks" hidden>下の「追加」から、FLAC・MP3・M4A・WAV・CAFを入れられます。入れた曲は通信なしで再生できます。</p>
+      <p class="empty" id="emptyTracks" hidden>下の「追加」から、FLAC・MP3・M4A・WAV・CAFや、動画の音を入れられます。入れた曲は通信なしで再生できます。</p>
     </section>
 
     <section id="viewSearch" hidden>
@@ -80,16 +80,12 @@
       </div>
       <p class="caption note">曲ごとに、季節と時間に合うドット絵が変わります。</p>
 
-      <h2>YouTubeリンク</h2>
-      <p class="caption">通信中だけこの画面で再生できます。端末には保存されません。</p>
-      <div class="video" id="videoBox" hidden></div>
-      <ul class="list" id="linkList"></ul>
-      <button type="button" class="btn btn--full" id="linkAdd">リンクを追加</button>
       <p class="caption note" id="version"></p>
     </section>
   </main>
 
   <!-- acceptを付けると、iPhoneで音声ファイルが灰色になり選べないことがあるため付けない -->
+  <input id="videoInput" class="visually-hidden" type="file" accept="video/*" multiple tabindex="-1" aria-hidden="true">
   <input id="fileInput" class="visually-hidden" type="file" multiple tabindex="-1" aria-hidden="true">
 
   <!-- 操作はすべて画面の下に集める -->
@@ -218,6 +214,7 @@
     <form method="dialog" class="stack" id="pickForm">
       <p class="sheet__head" id="pickHead"></p>
       <button type="button" class="btn js-add" id="pickFiles">スマホのファイルから追加</button>
+      <button type="button" class="btn js-video" id="pickVideo">動画から音を取り出して追加</button>
       <div class="checks" id="pickList"></div>
       <input type="search" class="input" id="pickSearch" placeholder="曲名で検索" aria-label="曲名で検索">
       <div class="pair"><button type="button" class="btn" data-close>閉じる</button><button type="submit" class="btn btn--primary">保存</button></div>
@@ -226,7 +223,9 @@
 
   <dialog class="sheet" id="addSheet">
     <div class="stack" tabindex="-1" autofocus>
-      <button type="button" class="btn btn--primary js-add">曲を追加</button>
+      <button type="button" class="btn btn--primary js-add">ファイルから追加</button>
+      <button type="button" class="btn js-video" id="addVideo">動画から音を取り出して追加</button>
+      <p class="caption">ファイルの画面では、iCloud DriveやGoogle Driveなどの中も選べます。</p>
       <button type="button" class="btn" id="playlistNew">プレイリストを作る</button>
       <button type="button" class="btn" data-close>閉じる</button>
     </div>
@@ -263,16 +262,6 @@
     </form>
   </dialog>
 
-  <dialog class="sheet" id="linkSheet">
-    <form class="stack" id="linkForm">
-      <label for="linkUrl">YouTubeのURL</label>
-      <input type="text" inputmode="url" autocapitalize="off" autocomplete="off" class="input" id="linkUrl" required>
-      <label for="linkTitle">タイトル（省略可）</label>
-      <input type="text" class="input" id="linkTitle">
-      <div class="pair"><button type="button" class="btn" data-close>閉じる</button><button type="submit" class="btn btn--primary">保存</button></div>
-    </form>
-  </dialog>
-
   <div class="toast" id="toast" role="status" aria-live="polite" popover="manual">
     <span id="toastText"></span>
     <button type="button" id="toastUndo" hidden>元に戻す</button>
@@ -281,6 +270,7 @@
   <audio id="audio" preload="metadata"></audio>
   <script src="icons.js"></script>
   <script src="formats.js"></script>
+  <script src="video.js"></script>
   <script src="mix.js"></script>
   <script src="backup.js"></script>
   <script src="scenes/core.js"></script>
