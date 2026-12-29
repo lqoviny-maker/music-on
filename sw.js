@@ -1,5 +1,5 @@
 // ファイルを直してGitHubに上げたら、この番号を1つ増やすと端末側も更新されます（app.jsのVERSIONも同じ番号にする）
-const VERSION = 23;
+const VERSION = 24;
 // フォントや画像は大きいので、コードとは別に保存して使い回す。差し替えたときだけ、この番号を1つ増やす
 const ASSET_VERSION = 1;
 importScripts('scenes/list.js');
@@ -7,7 +7,7 @@ const PREFIX = 'musicon-';
 const CACHE = PREFIX + VERSION;
 const ASSETS = PREFIX + 'assets-' + ASSET_VERSION;
 const SCENES = ['scenes/core.js', 'scenes/list.js', ...self.SCENE_FILES.map((f) => `scenes/${f}.js`)];
-const FILES = ['./', 'style.css', 'app.js', 'icons.js', 'formats.js', 'video.js', 'mix.js', 'backup.js', 'manifest.webmanifest'];
+const FILES = ['./', 'style.css', 'app.js', 'icons.js', 'formats.js', 'video.js', 'mix.js', 'ranking.js', 'backup.js', 'manifest.webmanifest'];
 const ASSET_FILES = ['rounded-la-500.woff2', 'rounded-la-700.woff2', 'rounded-ja-500.woff2', 'rounded-ja-700.woff2', 'cassette.png', 'icon-180.png', 'icon-192.png'];
 
 // サーバーに変更があるか確かめ、変わったものだけ受け取る

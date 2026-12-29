@@ -4,7 +4,7 @@
   const $$ = (selector) => document.querySelectorAll(selector);
   const audio = $('audio');
   const STATE_KEY = 'musicon_state';
-  const VERSION = 23;       // sw.js の番号とそろえる
+  const VERSION = 24;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
@@ -230,6 +230,7 @@
     for (const n of ['Mix', 'Search', 'Library', 'Ranking', 'More']) $('view' + n).hidden = !!opened || n !== tab;
     $('viewDetail').hidden = !opened;
     $('pageTitle').textContent = opened ? list.title : { Mix: 'ミックス', Search: '検索', Library: '曲', Ranking: 'ランキング', More: 'その他' }[tab];
+    if (opened || tab !== 'Ranking') Ranking.stop();
     if (opened) renderDetail(list); else ({ Mix: renderMix, Search: renderSearch, Library: renderLibrary, Ranking: renderRanking, More: renderMore })[tab]();
     if (picked) renderPick();
     const dock = picked ? 'pick' : opened ? 'detail' : tab.toLowerCase();
@@ -592,9 +593,9 @@
   const openPlayer = () => {
     if ($('playerSheet').open) return;
     $('playerSheet').showModal();
-    pickScene(); scene.play();
+    pickScene(); scene.play(); Ranking.stop();
   };
-  $('playerSheet').onclose = () => { wakeMini(); showMini(); scene.stop(); $('sceneLabel').hidden = true; };
+  $('playerSheet').onclose = () => { wakeMini(); showMini(); scene.stop(); $('sceneLabel').hidden = true; if (tab === 'Ranking' && !opened) renderRanking(); };
   $('fullArt').onclick = () => {
     const { all } = Scenes.choices();
     sceneAt = (sceneAt + 1) % all.length;
@@ -1281,25 +1282,25 @@
       map.set(key, r);
     }
     const top = [...map.values()].sort((a, b) => b.count - a.count || b.last - a.last);
-    top.forEach((r, i) => { r.rank = i && top[i - 1].count === r.count ? top[i - 1].rank : i + 1; });
+    top.forEach((r, i) => { r.rank = i + 1; });   // 同じ回数なら、最近聴いた曲が上
     return top.slice(0, 10);
   }
   function renderRanking() {
     const range = periodRange(periodBack), top = ranking(range);
+    $('rankName').textContent = { week: ['今週の', '先週の', '週間'], month: ['今月の', '先月の', '月間'], year: ['今年の', '去年の', '年間'] }[period][Math.min(periodBack, 2)] + 'TOP10';
     $('rankLabel').textContent = periodLabel(range);
     $('rankNext').disabled = periodBack === 0;
     $('rankPrev').disabled = !plays.some((p) => p.at < range[0]);
     $('emptyRank').hidden = top.length > 0;
-    const list = top.filter((r) => r.track).map((r) => r.track.id);
-    $('rankList').replaceChildren(...top.map((r) => {
-      const li = row(r.track);
-      const main = r.track ? trackButton(r.track, () => playFrom(list, r.track.id, 'ranking')) : el('button', 'row__main');
-      if (!r.track) {
-        main.disabled = true;
-        main.append(el('span', 'row__title', r.title), el('span', 'row__sub', '削除済み'));
-      }
-      li.append(el('span', 'row__rank', r.rank), main, el('span', 'row__count', `${r.count}回`));
-      return li;
+    const list = top.filter((r) => r.track).map((r) => r.track.id), groups = groupMap(artists()), chosen = readJSON(ARTISTS_KEY, {}), used = new Set();
+    Ranking.draw($('rankList'), top.map((r) => {
+      const t = r.track, name = t ? splitFor(t, groups) : null, artist = name?.artist || t?.artist || '';
+      // 画像：アーティストに選んだ画像があればそれを、なければ曲ごとに決まった風景を使う（同じ画面で重ならないように）
+      let image = chosen[nameKey(artist)], photo = null;
+      if (!image || used.has(image)) { let n = hash(t ? t.id : r.title); const all = Scenes.names; while (used.has(all[n % all.length]) && used.size < all.length) n++; image = all[n % all.length]; }
+      used.add(image);
+      if (image?.startsWith('data:image/')) { photo = image; image = null; }
+      return { rank: r.rank, title: name?.title || r.title, artist: t ? artist : '削除済み', count: r.count, scene: image, photo, playing: !!t && t.id === currentId, onclick: t ? () => playFrom(list, t.id, 'ranking') : null };
     }));
   }
   for (const b of $$('[data-period]')) {
