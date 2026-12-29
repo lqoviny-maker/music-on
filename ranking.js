@@ -6,15 +6,15 @@
   let live = null;   // 1位の絵だけ動かす
   const stop = () => live?.stop();
 
-  // item: { rank, title, artist, count, scene（風景の名前）か photo（写真）, playing, onclick }
+  // item: { rank, title, artist, count, scene（風景の名前）か photo（写真）, flip（左右を逆に）, playing, onclick }
   function card(item, max) {
     const { rank } = item, li = el('li', `rk rk--${rank < 4 ? rank : 'n'}${item.playing ? ' is-now' : ''}`), b = el('button', 'rk__card');
     b.type = 'button';
     b.disabled = !item.onclick;
     b.onclick = item.onclick;
     b.setAttribute('aria-label', `${rank}位 ${item.title}${item.artist ? '、' + item.artist : ''}、${item.count}回${item.playing ? '、再生中' : ''}`);
-    const art = el('span', 'rk__art');
-    if (item.photo) art.style.backgroundImage = `url("${item.photo}")`;
+    const art = el('span', 'rk__art' + (item.flip ? ' rk__art--flip' : ''));
+    if (item.photo) { const p = el('span', 'rk__photo'); p.style.backgroundImage = `url("${item.photo}")`; art.classList.add('rk__art--photo'); art.append(p); }
     else if (rank === 1) art.append(canvas);
     else if (item.scene) art.style.backgroundImage = `url("${Scenes.thumb(item.scene)}")`;
     const place = el('span', 'rk__place'), text = el('span', 'rk__text'), count = el('span', 'rk__count');

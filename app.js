@@ -4,7 +4,7 @@
   const $$ = (selector) => document.querySelectorAll(selector);
   const audio = $('audio');
   const STATE_KEY = 'musicon_state';
-  const VERSION = 25;       // sw.js の番号とそろえる
+  const VERSION = 26;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
@@ -260,18 +260,37 @@
   const COLORS = ['#FF9CC4', '#FFD23F', '#35C8F5', '#B79BFF', '#8BE09A', '#FFBE94'];
   function coverEl(key, title, big) {
     const artist = key.startsWith('artist:'), c = el('span', 'cover' + (artist ? ' cover--round' : '') + (big ? ' cover--hero' : ''));
-    const p = playlistById(key), chosen = artist ? readJSON(ARTISTS_KEY, {})[key.slice(7)] : p?.cover;
+    const p = playlistById(key), chosen = artist ? artistImage(key.slice(7)).image : p?.cover;
     const image = chosen?.startsWith('data:image/') ? chosen : chosen ? Scenes.thumb(chosen) : p ? Scenes.thumb(Scenes.names[hash(p.id) % 21]) : null;
     if (image) c.style.backgroundImage = `url("${image}")`;
     else if (artist) { c.style.backgroundColor = COLORS[hash(key) % COLORS.length]; c.textContent = [...title][0].toUpperCase(); }
     else { c.classList.add(`cover--${key}`); c.innerHTML = icon({ fav: 'star', daily: 'daily' }[key] || (key === 'daylist' ? listOf(key).look : 'note')); }
     return c;
   }
+  // 音楽の雰囲気に合わせて描いたポスターがあるアーティスト
+  const aliases = (key) => Object.entries(Scenes.posters || {}).map(([poster, names]) => ({ poster, keys: names.map(nameKey) })).find((x) => x.keys.includes(key));
+  // アーティストの画像：自分で選んだもの（「SUPERCAR」と「スーパーカー」のような表記ゆれも見る）→ ポスター
+  function artistImage(key, chosen = readJSON(ARTISTS_KEY, {})) {
+    const a = aliases(key), from = [key, ...(a?.keys || [])].find((k) => chosen[k]);
+    return { image: from ? chosen[from] : a?.poster || null, large: photos.get(from) || null };
+  }
+  // アーティストの写真。小さいもの（一覧用）とは別に、大きいものを曲と同じ場所に保存する
+  const photos = new Map(), photoId = (key) => 'photo:' + key;
+  async function loadPhotos() {
+    for (const key of Object.keys(readJSON(ARTISTS_KEY, {}))) {
+      try { const f = await run(['files'], 'readonly', (s) => s.get(photoId(key))); if (f?.photo) photos.set(key, f.photo); } catch { /* 小さい写真を使う */ }
+    }
+    if (photos.size && tab === 'Ranking' && !opened) renderRanking();
+  }
+  function setPhoto(key, photo) {
+    photo ? photos.set(key, photo) : photos.delete(key);
+    return run(['files'], 'readwrite', (s) => photo ? s.put({ photo }, photoId(key)) : s.delete(photoId(key)));
+  }
   const anyCover = () => Scenes.names[Math.floor(Math.random() * Scenes.names.length)];
   let coverFor = null;   // 画像を選んでいる対象（プレイリストの id か artist:名前）
   function openCover(key) {
     coverFor = key;
-    const now = key.startsWith('artist:') ? readJSON(ARTISTS_KEY, {})[key.slice(7)] : playlistById(key).cover;
+    const now = key.startsWith('artist:') ? artistImage(key.slice(7)).image : playlistById(key).cover;
     // 数が多いので、画面を止めないよう1枚ずつ描いて並べる
     const waiting = [];
     $('coverList').replaceChildren(...Scenes.names.map((n) => {
@@ -286,10 +305,11 @@
     setTimeout(step);
     $('coverSheet').showModal();
   }
-  function setCover(value) {
+  function setCover(value, large = null) {
     $('coverSheet').close();
     if (!coverFor.startsWith('artist:')) { const p = playlistById(coverFor); p.cover = value; return savePlaylist(p); }
     if (!writeJSON(ARTISTS_KEY, { ...readJSON(ARTISTS_KEY, {}), [coverFor.slice(7)]: value })) toast('画像を保存できませんでした');
+    setPhoto(coverFor.slice(7), large).catch(() => {});
     render();
   }
   $('coverPhoto').onclick = () => $('coverInput').click();
@@ -302,7 +322,11 @@
       const c = document.createElement('canvas'), n = Math.min(img.naturalWidth, img.naturalHeight);
       c.width = c.height = 240;
       c.getContext('2d').drawImage(img, (img.naturalWidth - n) / 2, (img.naturalHeight - n) / 2, n, n, 0, 0, 240, 240);
-      setCover(c.toDataURL('image/jpeg', .82));
+      // ランキングの大きな枠用に、切り抜かず大きめのものも作る
+      const big = document.createElement('canvas'), k = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+      big.width = Math.round(img.naturalWidth * k); big.height = Math.round(img.naturalHeight * k);
+      big.getContext('2d').drawImage(img, 0, 0, big.width, big.height);
+      setCover(c.toDataURL('image/jpeg', .82), big.toDataURL('image/jpeg', .85));
     } catch { toast('この写真は使えませんでした'); }
     URL.revokeObjectURL(url);
   };
@@ -1295,13 +1319,14 @@
     const list = top.filter((r) => r.track).map((r) => r.track.id), groups = groupMap(artists()), chosen = readJSON(ARTISTS_KEY, {}), used = new Set();
     Ranking.draw($('rankList'), top.map((r) => {
       const t = r.track, name = t ? splitFor(t, groups) : null, artist = name?.artist || t?.artist || '';
-      // 画像：アーティストに選んだ画像があればそれを、なければ曲ごとに決まった風景を使う（同じ画面で重ならないように）
-      let image = chosen[nameKey(artist)], photo = null;
+      // 画像：自分で選んだ画像 → アーティストのポスター → 曲ごとに決まった風景（同じ画面で重ならないように）
+      const key = nameKey(artist), { image: own, large } = t && artist ? artistImage(key, chosen) : { image: null };
       const place = (k) => k.replace(/(Day|Morning|Noon|Evening|Night|Spring|Summer|Autumn|Winter|Snow|Blue|Violet|Sakura)$/, '');   // 季節や時間だけが違う絵は、同じ場所とみなす
-      if (!image || used.has(image)) { const all = Scenes.moody.length ? Scenes.moody : Scenes.names; let n = hash(t ? t.id : r.title), left = all.length; while (used.has(place(all[n % all.length])) && left--) n++; image = all[n % all.length]; used.add(place(image)); }
-      used.add(image);
-      if (image?.startsWith('data:image/')) { photo = image; image = null; }
-      return { rank: r.rank, title: name?.title || r.title, artist: t ? artist : '削除済み', count: r.count, scene: image, photo, playing: !!t && t.id === currentId, onclick: t ? () => playFrom(list, t.id, 'ranking') : null };
+      let image = own, photo = null, flip = false;
+      if (!image) { const all = Scenes.moody.length ? Scenes.moody : Scenes.names; let n = hash(t ? t.id : r.title), left = all.length; while (used.has(place(all[n % all.length])) && left--) n++; image = all[n % all.length]; used.add(place(image)); }
+      else if (image.startsWith('data:image/')) { photo = large || image; image = null; }
+      else { flip = used.has(image); flip ? used.delete(image) : used.add(image); }   // 同じアーティストが続くときは、左右を逆にして変化をつける
+      return { rank: r.rank, title: name?.title || r.title, artist: t ? artist : '削除済み', count: r.count, scene: image, photo, flip, playing: !!t && t.id === currentId, onclick: t ? () => playFrom(list, t.id, 'ranking') : null };
     }));
   }
   for (const b of $$('[data-period]')) {
@@ -1327,7 +1352,7 @@
     backupBusy = true; b.disabled = true;
     $('backupFiles').hidden = true;
     try {
-      const data = { tracks: alive(), playlists, plays, artistCovers: readJSON(ARTISTS_KEY, {}) };
+      const data = { tracks: alive(), playlists, plays, artistCovers: readJSON(ARTISTS_KEY, {}), artistPhotos: Object.fromEntries(photos) };
       const files = await Backup.make(data, getFile, (p) => { b.textContent = `準備中 ${p}%`; });
       // iPhoneの保存画面はボタンを押した直後しか開けないため、準備のあとに保存ボタンを出す
       $('backupFiles').replaceChildren(el('p', 'caption', files.length > 1
@@ -1401,6 +1426,8 @@
         const fresh = data.plays.map((p) => ({ ...p, trackId: idOf(p.trackId) })).filter((p) => !known.has(p.trackId + p.at));
         await run(['plays'], 'readwrite', (s) => { for (const p of fresh) s.add(p); });
         plays.push(...fresh);
+        const mine = readJSON(ARTISTS_KEY, {});
+        for (const [k, v] of Object.entries(data.artistPhotos || {})) if (!mine[k]) await setPhoto(k, v);
         writeJSON(ARTISTS_KEY, { ...data.artistCovers, ...readJSON(ARTISTS_KEY, {}) });
       } catch (err) {
         if (err && err.name === 'QuotaExceededError') { full = true; break; }
@@ -1502,6 +1529,7 @@
       await load(st.currentId, false, st.time);
     }
     renderPlayer();
+    loadPhotos();
     repair();
   })();
 })();
