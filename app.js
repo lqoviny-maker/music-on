@@ -4,7 +4,7 @@
   const $$ = (selector) => document.querySelectorAll(selector);
   const audio = $('audio');
   const STATE_KEY = 'musicon_state';
-  const VERSION = 24;       // sw.js の番号とそろえる
+  const VERSION = 25;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
@@ -1287,7 +1287,7 @@
   }
   function renderRanking() {
     const range = periodRange(periodBack), top = ranking(range);
-    $('rankName').textContent = { week: ['今週の', '先週の', '週間'], month: ['今月の', '先月の', '月間'], year: ['今年の', '去年の', '年間'] }[period][Math.min(periodBack, 2)] + 'TOP10';
+    $('rankName').textContent = { week: ['今週', '先週', '週間'], month: ['今月', '先月', '月間'], year: ['今年', '去年', '年間'] }[period][Math.min(periodBack, 2)];
     $('rankLabel').textContent = periodLabel(range);
     $('rankNext').disabled = periodBack === 0;
     $('rankPrev').disabled = !plays.some((p) => p.at < range[0]);
@@ -1297,7 +1297,8 @@
       const t = r.track, name = t ? splitFor(t, groups) : null, artist = name?.artist || t?.artist || '';
       // 画像：アーティストに選んだ画像があればそれを、なければ曲ごとに決まった風景を使う（同じ画面で重ならないように）
       let image = chosen[nameKey(artist)], photo = null;
-      if (!image || used.has(image)) { let n = hash(t ? t.id : r.title); const all = Scenes.names; while (used.has(all[n % all.length]) && used.size < all.length) n++; image = all[n % all.length]; }
+      const place = (k) => k.replace(/(Day|Morning|Noon|Evening|Night|Spring|Summer|Autumn|Winter|Snow|Blue|Violet|Sakura)$/, '');   // 季節や時間だけが違う絵は、同じ場所とみなす
+      if (!image || used.has(image)) { const all = Scenes.moody.length ? Scenes.moody : Scenes.names; let n = hash(t ? t.id : r.title), left = all.length; while (used.has(place(all[n % all.length])) && left--) n++; image = all[n % all.length]; used.add(place(image)); }
       used.add(image);
       if (image?.startsWith('data:image/')) { photo = image; image = null; }
       return { rank: r.rank, title: name?.title || r.title, artist: t ? artist : '削除済み', count: r.count, scene: image, photo, playing: !!t && t.id === currentId, onclick: t ? () => playFrom(list, t.id, 'ranking') : null };

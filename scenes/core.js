@@ -126,6 +126,8 @@
     add, player, choices, thumb, filmstrip,
     title: (name) => ALL.get(name).title,
     get names() { return [...ALL.keys()]; },
+    // 夕方から深夜の、落ち着いた風景（ランキング用）
+    get moody() { return [...ALL.keys()].filter((k) => ALL.get(k).when.every((w) => /evening|night/.test(w)) && !['dinoValley', 'unicornNight', 'treeHouse', 'kotatsu', 'festival', 'arcade'].includes(k)); },
     kit: { BAYER, TAU, rnd, layer, R, mod, sky, disc, puff, sprite, stars, fall, flakes, glow, ridge, roofTri, person, bush, GREEN, chochin, ell, line, trap }
   };
 })();
