@@ -57,4 +57,5 @@ self.SCENE_FILES = [
   'canola',
   'posters',
   'night-lights',
+  'retro-future',
 ];
