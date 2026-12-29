@@ -56,4 +56,5 @@ self.SCENE_FILES = [
   'mist-lake',
   'canola',
   'posters',
+  'night-lights',
 ];

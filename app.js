@@ -4,7 +4,7 @@
   const $$ = (selector) => document.querySelectorAll(selector);
   const audio = $('audio');
   const STATE_KEY = 'musicon_state';
-  const VERSION = 27;       // sw.js の番号とそろえる
+  const VERSION = 28;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
