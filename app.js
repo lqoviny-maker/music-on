@@ -4,7 +4,7 @@
   const $$ = (selector) => document.querySelectorAll(selector);
   const audio = $('audio');
   const STATE_KEY = 'musicon_state';
-  const VERSION = 26;       // sw.js の番号とそろえる
+  const VERSION = 27;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
@@ -280,7 +280,7 @@
     for (const key of Object.keys(readJSON(ARTISTS_KEY, {}))) {
       try { const f = await run(['files'], 'readonly', (s) => s.get(photoId(key))); if (f?.photo) photos.set(key, f.photo); } catch { /* 小さい写真を使う */ }
     }
-    if (photos.size && tab === 'Ranking' && !opened) renderRanking();
+    if (photos.size) { refreshArt(); if (tab === 'Ranking' && !opened) renderRanking(); }
   }
   function setPhoto(key, photo) {
     photo ? photos.set(key, photo) : photos.delete(key);
@@ -310,7 +310,7 @@
     if (!coverFor.startsWith('artist:')) { const p = playlistById(coverFor); p.cover = value; return savePlaylist(p); }
     if (!writeJSON(ARTISTS_KEY, { ...readJSON(ARTISTS_KEY, {}), [coverFor.slice(7)]: value })) toast('画像を保存できませんでした');
     setPhoto(coverFor.slice(7), large).catch(() => {});
-    render();
+    render(); refreshArt();
   }
   $('coverPhoto').onclick = () => $('coverInput').click();
   $('coverInput').onchange = async (e) => {
@@ -606,24 +606,41 @@
   }
   /* 風景：季節と時間帯に合うものを、日と曲ごとに変える。押すと次の景色 */
   const scene = Scenes.player($('scene'));
-  let sceneAt = 0, labelTimer;
+  let sceneAt = 0, ownFirst = false, labelTimer;   // ownFirst: アーティストの画像を出している
+  // 流れている曲のアーティストの画像（自分で選んだ写真か絵 → ポスター）
+  function trackImage(t) {
+    if (!t) return null;
+    const list = artists(), mine = t.artist ? nameKey(t.artist) : list.find((a) => a.tracks.includes(t))?.key;
+    const { image, large } = mine ? artistImage(mine) : {};
+    return !image ? null : image.startsWith('data:image/') ? { photo: large || image } : Scenes.names.includes(image) ? { scene: image } : null;
+  }
+  function showScene(name, photo = null) {
+    $('scenePhoto').hidden = !photo;
+    $('scenePhoto').style.backgroundImage = photo ? `url("${photo}")` : '';
+    if (photo) return scene.stop();
+    scene.show(name);
+    if ($('playerSheet').open) scene.play();
+  }
   function pickScene() {
-    const { seasonal, always, all } = Scenes.choices(), d = new Date();
+    const { seasonal, always, all } = Scenes.choices(), d = new Date(), own = trackImage(byId(currentId));
+    if (own) { sceneAt = own.scene ? all.indexOf(own.scene) : -1; ownFirst = true; return showScene(own.scene, own.photo); }
+    ownFirst = false;
     const n = hash(`${d.getMonth()}/${d.getDate()}${currentId}`);
     const group = always.length && (!seasonal.length || n % 5 < 3) ? always : seasonal;   // 季節の風景は5回に2回
     sceneAt = all.indexOf(group[Math.floor(n / 5) % group.length]);
-    scene.show(all[sceneAt]);
+    showScene(all[sceneAt]);
   }
   const openPlayer = () => {
     if ($('playerSheet').open) return;
     $('playerSheet').showModal();
-    pickScene(); scene.play(); Ranking.stop();
+    pickScene(); Ranking.stop();
   };
   $('playerSheet').onclose = () => { wakeMini(); showMini(); scene.stop(); $('sceneLabel').hidden = true; if (tab === 'Ranking' && !opened) renderRanking(); };
   $('fullArt').onclick = () => {
     const { all } = Scenes.choices();
-    sceneAt = (sceneAt + 1) % all.length;
-    scene.show(all[sceneAt]);
+    sceneAt = ownFirst ? 0 : (sceneAt + 1) % all.length;   // アーティストの画像の次は、今の季節の風景から
+    ownFirst = false;
+    showScene(all[sceneAt]);
     $('sceneLabel').textContent = scene.label();
     $('sceneLabel').hidden = false;
     clearTimeout(labelTimer);
@@ -707,9 +724,21 @@
   /* ロック画面の表示。電池を使わないよう、絵を描くのは曲が変わるときの1回だけ */
   const LOCK_KEY = 'musicon_lock';
   let lockMode = readJSON(LOCK_KEY, 'still') === 'off' ? 'off' : 'still', lockName = '', lockArt = '';
-  function pickLockScene() {
+  // 写真をロック画面用の正方形にする
+  async function squarePhoto(src) {
+    const img = new Image();
+    img.src = src; await img.decode();
+    const w = img.naturalWidth, h = img.naturalHeight, n = Math.min(w, h), c = document.createElement('canvas');
+    c.width = c.height = 600;
+    c.getContext('2d', { willReadFrequently: true }).drawImage(img, (w - n) / 2, (h - n) * .3, n, n, 0, 0, 600, 600);
+    return c.toDataURL('image/jpeg', .85);
+  }
+  function pickLockScene(t = byId(currentId)) {
     lockArt = '';
     if (lockMode === 'off' || !('mediaSession' in navigator)) return;
+    const own = trackImage(t);
+    if (own?.scene) { lockName = own.scene; lockArt = Scenes.filmstrip(own.scene)(12); if (lockArt) return; }
+    if (own?.photo) return squarePhoto(own.photo).then((art) => { if (t.id === currentId && lockMode !== 'off') { lockArt = art; showMedia(t); } }).catch(() => {});
     const { seasonal, always, all } = Scenes.choices(), now = [...seasonal, ...always], list = (now.length ? now : all).filter((n) => n !== lockName);
     if (!list.length) return;
     lockName = list[Math.floor(Math.random() * list.length)];
@@ -718,8 +747,15 @@
   function showMedia(t) {
     if (!('mediaSession' in navigator)) return;
     const info = { title: t.title, artist: t.artist || 'ミュージックオン' };
-    if (lockArt) info.artwork = [{ src: lockArt, sizes: '600x600', type: 'image/png' }];
+    if (lockArt) info.artwork = [{ src: lockArt, sizes: '600x600', type: lockArt.slice(5, lockArt.indexOf(';')) }];
     navigator.mediaSession.metadata = new MediaMetadata(info);
+  }
+  // 流れている曲のアーティストや画像を変えたら、すぐ反映する
+  function refreshArt() {
+    const t = byId(currentId);
+    if (!t) return;
+    pickLockScene(t); showMedia(t);
+    if ($('playerSheet').open) pickScene();
   }
   function showLockMode() { for (const b of $$('[data-lock]')) b.setAttribute('aria-pressed', String(b.dataset.lock === lockMode)); }
   for (const b of $$('[data-lock]')) b.onclick = () => {
@@ -1072,7 +1108,7 @@
       $('editSheet').scrollTop = $('editForm').scrollTop = 0;
     }
     render(); renderPlayer();
-    if (t.id === currentId) showMedia(t);
+    if (t.id === currentId) refreshArt();
     try { await putMeta(t); await Promise.all(changed.map(putPlaylist)); } catch { toast('保存できませんでした'); }
   };
 
@@ -1099,7 +1135,7 @@
     const apply = async (list) => {
       for (const [t, v] of list) Object.assign(t, v);
       render(); renderPlayer();
-      if (byId(currentId)) showMedia(byId(currentId));
+      if (list.some(([t]) => t.id === currentId)) refreshArt();
       await run(['tracks'], 'readwrite', (s) => { for (const [t] of list) s.put(t); });
     };
     picked = null;
