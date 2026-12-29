@@ -5,7 +5,7 @@
   const audio = $('audio');
   const LINKS_KEY = 'musicon_links';
   const STATE_KEY = 'musicon_state';
-  const VERSION = 20;       // sw.js の番号とそろえる
+  const VERSION = 21;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
@@ -681,33 +681,22 @@
     if (play) saveState();
     preloadNext();
   }
-  /* ロック画面の表示。動画は渡せないので、絵を少しずつ描き替えて動かす */
+  /* ロック画面の表示。電池を使わないよう、絵を描くのは曲が変わるときの1回だけ */
   const LOCK_KEY = 'musicon_lock';
-  let lockMode = readJSON(LOCK_KEY, 'move'), lockName = '', lockFrame = null, lockArt = '', lockTime = 0, lockAt = 0;
+  let lockMode = readJSON(LOCK_KEY, 'still') === 'off' ? 'off' : 'still', lockName = '', lockArt = '';
   function pickLockScene() {
-    lockFrame = null; lockArt = '';
+    lockArt = '';
     if (lockMode === 'off' || !('mediaSession' in navigator)) return;
     const { seasonal, always, all } = Scenes.choices(), now = [...seasonal, ...always], list = (now.length ? now : all).filter((n) => n !== lockName);
     if (!list.length) return;
     lockName = list[Math.floor(Math.random() * list.length)];
-    lockFrame = Scenes.filmstrip(lockName);
-    lockTime = 12; lockAt = Date.now();
-    lockArt = lockFrame(lockTime);
+    lockArt = Scenes.filmstrip(lockName)(12);
   }
   function showMedia(t) {
     if (!('mediaSession' in navigator)) return;
     const info = { title: t.title, artist: t.artist || 'ミュージックオン' };
     if (lockArt) info.artwork = [{ src: lockArt, sizes: '600x600', type: 'image/png' }];
     navigator.mediaSession.metadata = new MediaMetadata(info);
-  }
-  // 再生中で、アプリの画面が見えていないときだけ、2秒に1コマ進める
-  function moveLock() {
-    if (lockMode !== 'move' || !lockFrame || !document.hidden || audio.paused || Date.now() - lockAt < 2000) return;
-    lockAt = Date.now();
-    const t = byId(currentId), art = lockFrame(lockTime += .5);
-    if (!t || !art || art === lockArt) return;
-    lockArt = art;
-    showMedia(t);
   }
   function showLockMode() { for (const b of $$('[data-lock]')) b.setAttribute('aria-pressed', String(b.dataset.lock === lockMode)); }
   for (const b of $$('[data-lock]')) b.onclick = () => {
@@ -798,7 +787,7 @@
   audio.onplay = () => { miniIdle = false; clearTimeout(miniTimer); renderPlayer(); saveState(); };
   audio.onpause = () => { restMini(); renderPlayer(); saveState(); };
   audio.onplaying = () => { skipCount = 0; setMediaButtons(); };
-  audio.ontimeupdate = () => { countPlay(); renderTime(); moveLock(); };
+  audio.ontimeupdate = () => { countPlay(); renderTime(); };
   audio.onloadedmetadata = () => {
     const t = byId(currentId);
     if (t && !t.duration && Number.isFinite(audio.duration)) { t.duration = audio.duration; putMeta(t).catch(() => {}); }
