@@ -125,6 +125,7 @@
         <button type="button" class="btn btn--grow" id="pickOut">外す</button>
         <button type="button" class="btn btn--danger btn--grow" id="pickDelete">削除</button>
       </div>
+      <button type="button" class="btn" id="pickName">曲名・アーティストを入力</button>
     </div>
     <div class="dock" data-dock="ranking" hidden>
       <button type="button" class="btn btn--icon" id="rankPrev" data-icon="back" aria-label="前の期間"></button>
@@ -182,11 +183,26 @@
       <label for="editTitle">曲名</label>
       <input type="text" class="input" id="editTitle" required>
       <label for="editArtist">アーティスト</label>
-      <input type="text" class="input" id="editArtist" placeholder="未設定">
+      <input type="text" class="input" id="editArtist" placeholder="入力するか、下から選ぶ" autocomplete="off">
+      <div class="chips" id="editChips" aria-label="よく聴くアーティスト"></div>
+      <button type="button" class="btn" id="editSplit" hidden></button>
       <p class="caption" id="editInfo"></p>
       <p class="sheet__head">入れるプレイリスト</p>
       <div class="checks" id="editPlaylists"></div>
       <button type="button" class="btn btn--danger" id="editDelete">この曲を削除</button>
+      <div class="pair"><button type="button" class="btn" data-close>閉じる</button><button type="submit" class="btn btn--primary" value="save" id="editSave">保存</button></div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="artistSheet">
+    <form method="dialog" class="stack" id="artistForm" tabindex="-1" autofocus>
+      <p class="sheet__head" id="artistHead"></p>
+      <p class="caption" id="artistNote"></p>
+      <label for="artistInput">全部同じアーティストにする</label>
+      <input type="text" class="input" id="artistInput" placeholder="入力するか、下から選ぶ" autocomplete="off" required>
+      <div class="chips" id="artistChips" aria-label="よく聴くアーティスト"></div>
+      <button type="button" class="btn" id="artistSplit"></button>
+      <button type="button" class="btn" id="artistEach">1曲ずつ、曲名も入力する</button>
       <div class="pair"><button type="button" class="btn" data-close>閉じる</button><button type="submit" class="btn btn--primary" value="save">保存</button></div>
     </form>
   </dialog>
@@ -214,6 +230,7 @@
       <p class="sheet__head" id="moveHead"></p>
       <p class="caption" id="moveNote"></p>
       <ul class="list checks" id="moveList"></ul>
+      <button type="button" class="btn" id="moveName">曲名・アーティストを入力</button>
       <button type="button" class="btn" id="moveNew">新しいプレイリストを作って入れる</button>
       <div class="pair"><button type="button" class="btn" id="moveSkip" data-close>閉じる</button><button type="button" class="btn btn--primary" id="moveGo">入れる</button></div>
     </div>
