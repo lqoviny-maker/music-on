@@ -4,7 +4,7 @@
   const $$ = (selector) => document.querySelectorAll(selector);
   const audio = $('audio');
   const STATE_KEY = 'musicon_state';
-  const VERSION = 28;       // sw.js の番号とそろえる
+  const VERSION = 29;       // sw.js の番号とそろえる
   const ARTISTS_KEY = 'musicon_artists';   // アーティストごとに選んだ画像
   const VIEW_KEY = 'musicon_view';
   const BACKUP_KEY = 'musicon_backup';
@@ -698,26 +698,32 @@
       if (id !== currentId && id !== loadingId && id !== neighbour(1, true)) { URL.revokeObjectURL(url); urls.delete(id); }
     }
   }
-  async function load(id, play, time = 0) {
+  async function load(id, play, time = 0, auto = false) {
     const t = byId(id);
     if (!t) return;
     const seq = ++loadSeq;
     loadingId = id;
     try {
       const url = urls.get(id) || await urlFor(id);
-      if (seq !== loadSeq) return;
+      if (seq !== loadSeq || (auto && !want)) return;
       currentId = id;
-      rescued = false;
+      rescued = false; wasInterrupted = false;
       heard = 0; lastTime = 0; counted = false;
       audio.src = url;
       if (time) audio.addEventListener('loadedmetadata', () => { if (seq === loadSeq) audio.currentTime = time; }, { once: true });
       if (play) start();
     } catch {
+      if (auto) pause();
       return toast(`「${t.title}」を読み込めませんでした`);
     }
-    pickLockScene(); showMedia(t);
-    render(); renderPlayer(); renderTime();
-    if ($('playerSheet').open) pickScene();
+    log('load');
+    if (nextArt?.id === id) { lockName = nextArt.name; lockArt = nextArt.art; } else pickLockScene();
+    nextArt = null;
+    showMedia(t);
+    clearTimeout(artTimer);
+    artTimer = setTimeout(prepareArt, 3000);
+    if (document.hidden) stale = true;   // 裏にいる間は画面を描かない（負荷が高いと、iPhoneに止められる）
+    else { render(); renderPlayer(); renderTime(); if ($('playerSheet').open) pickScene(); }
     if (play) saveState();
     preloadNext();
   }
@@ -733,16 +739,26 @@
     c.getContext('2d', { willReadFrequently: true }).drawImage(img, (w - n) / 2, (h - n) * .3, n, n, 0, 0, 600, 600);
     return c.toDataURL('image/jpeg', .85);
   }
-  function pickLockScene(t = byId(currentId)) {
+  function pickLockScene(t = byId(currentId), ahead = false) {
     lockArt = '';
     if (lockMode === 'off' || !('mediaSession' in navigator)) return;
     const own = trackImage(t);
     if (own?.scene) { lockName = own.scene; lockArt = Scenes.filmstrip(own.scene)(12); if (lockArt) return; }
-    if (own?.photo) return squarePhoto(own.photo).then((art) => { if (t.id === currentId && lockMode !== 'off') { lockArt = art; showMedia(t); } }).catch(() => {});
+    if (own?.photo) return squarePhoto(own.photo).then((art) => { if (ahead) return art; if (t.id === currentId && lockMode !== 'off') { lockArt = art; showMedia(t); } }).catch(() => {});
     const { seasonal, always, all } = Scenes.choices(), now = [...seasonal, ...always], list = (now.length ? now : all).filter((n) => n !== lockName);
     if (!list.length) return;
     lockName = list[Math.floor(Math.random() * list.length)];
     lockArt = Scenes.filmstrip(lockName)(12);
+  }
+  // 曲が切り替わる瞬間を軽くするため、次の曲の絵は再生中に用意しておく
+  let nextArt = null, artTimer;
+  async function prepareArt() {
+    const id = neighbour(1, true), t = byId(id), seq = loadSeq;
+    if (!t || id === currentId || nextArt?.id === id) return;
+    const keep = [lockName, lockArt], made = pickLockScene(t, true), ready = { id, name: lockName, art: lockArt };
+    [lockName, lockArt] = keep;
+    if (made?.then) ready.art = await made;
+    if (seq === loadSeq && ready.art) nextArt = ready;
   }
   function showMedia(t) {
     if (!('mediaSession' in navigator)) return;
@@ -753,6 +769,7 @@
   // 流れている曲のアーティストや画像を変えたら、すぐ反映する
   function refreshArt() {
     const t = byId(currentId);
+    nextArt = null;
     if (!t) return;
     pickLockScene(t); showMedia(t);
     if ($('playerSheet').open) pickScene();
@@ -761,20 +778,89 @@
   for (const b of $$('[data-lock]')) b.onclick = () => {
     lockMode = b.dataset.lock;
     writeJSON(LOCK_KEY, lockMode);
+    nextArt = null;
     showLockMode(); pickLockScene();
     if (byId(currentId)) showMedia(byId(currentId));
   };
   showLockMode();
+  /* 裏で再生し続けるための仕組み
+     ・iPhoneは、裏で曲が最後まで終わると音の権利を取り上げ、次の曲を始めさせないことがある。
+       そこで audio を繰り返し再生にして「終わり」を作らず、終わる直前か、頭に戻った瞬間に次の曲へ差し替える
+     ・want は「利用者が再生したいと思っているか」。ほかのアプリの音や電話で止められたときは true のまま残る */
+  let want = false, wasInterrupted = false, stale = false, manualSeek = false, endTimer;
+  const session = navigator.audioSession;
+  audio.loop = true;
+  // 止まった原因を調べるための記録（この端末の中だけ。曲名は入れない）
+  const LOG_KEY = 'musicon_log', logs = readJSON(LOG_KEY, []);
+  function log(what) {
+    const d = new Date(), z = (n) => String(n).padStart(2, '0');
+    logs.push(`${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())} ${document.hidden ? '裏' : '表'} ${what} ${Math.round(audio.currentTime || 0)}/${Math.round(audio.duration || 0)} ${want ? 'W' : '-'}${audio.paused ? 'P' : '>'}R${audio.readyState}N${audio.networkState}${audio.error ? 'E' + audio.error.code : ''} ${session?.state || ''}`);
+    logs.splice(0, logs.length - 80);
+    writeJSON(LOG_KEY, logs);
+  }
+  $('logCopy').onclick = async () => {
+    const text = [`v${VERSION} ${navigator.userAgent}`, ...logs].join('\n');
+    try { await navigator.clipboard.writeText(text); toast('コピーしました'); } catch { toast('コピーできませんでした'); }
+  };
+  const mediaState = (v) => { if ('mediaSession' in navigator) navigator.mediaSession.playbackState = v; };
   function start() {
-    audio.play().catch((e) => { if (e.name === 'NotAllowedError') toast('再生ボタンを押してください'); });
+    want = true; wasInterrupted = false;
+    try { if (session && session.type !== 'playback') session.type = 'playback'; } catch { /* 未対応 */ }
+    mediaState('playing');
+    audio.play().catch((e) => {
+      if (e.name === 'AbortError') return;
+      log(e.name);
+      if (e.name === 'NotAllowedError' && !document.hidden) { want = false; mediaState('paused'); toast('再生ボタンを押してください'); }
+    });
     watch();
   }
-  // 再生中の表示なのに時間が進まないときは、曲を読み直す
+  function pause() {
+    want = false; wasInterrupted = false;
+    clearTimeout(watchTimer); clearTimeout(endTimer);
+    mediaState('paused');
+    audio.pause();
+  }
+  function seekTo(time) { manualSeek = true; audio.currentTime = time; }
+  // ほかのアプリの音や電話が終わったら続きから流す。イヤホンが抜けて止まったときは、勝手に鳴らさない
+  function resume(why) {
+    if (!want || !audio.paused || !wasInterrupted || !currentId) return;
+    log(why);
+    audio.play().then(watch, (e) => log(e.name));
+  }
+  session?.addEventListener?.('statechange', () => {
+    log('session');
+    if (session.state === 'interrupted') { if (want) wasInterrupted = true; } else setTimeout(() => resume('再開'), 300);
+  });
+  // 曲の終わり。wrapped は、もう頭に戻って鳴りはじめているとき
+  function finish(wrapped) {
+    clearTimeout(endTimer);
+    if (!want) return;
+    const id = repeat === 'one' ? currentId : neighbour(1, repeat === 'all');
+    if (id === currentId) {
+      if (wrapped) { heard = 0; lastTime = audio.currentTime; counted = false; log('くり返し'); }
+      return;
+    }
+    if (id) return load(id, true, 0, true);
+    pause();
+    seekTo(0);
+    if (document.hidden) stale = true; else { renderPlayer(); renderTime(); }
+  }
+  const jumpedBack = () => !manualSeek && lastTime - audio.currentTime > 1 && audio.currentTime < 1.5 && lastTime > (Number.isFinite(audio.duration) ? audio.duration - 2 : 5);
+  function nearEnd() {
+    const left = audio.duration - audio.currentTime;
+    if (!(left < .8) || audio.paused || seeking) return;
+    const seq = loadSeq;
+    clearTimeout(endTimer);
+    endTimer = setTimeout(() => { if (seq === loadSeq && !audio.paused && audio.duration - audio.currentTime < .3) finish(false); }, Math.max(0, left * 1000 - 60));
+  }
+  // 再生中の表示なのに時間が進まないときは、曲を読み直す。裏にいる間はiPhoneに待たされているだけのことがあるので、読み直さない
   function watch() {
     clearTimeout(watchTimer);
     const id = currentId, at = audio.currentTime;
     watchTimer = setTimeout(() => {
-      if (id === currentId && !audio.paused && !seeking && audio.currentTime === at) rescue();
+      if (id !== currentId || !want || audio.paused || seeking || audio.currentTime !== at) return;
+      log('進まない');
+      if (document.hidden) audio.play().catch((e) => log(e.name)); else rescue();
     }, 4000);
   }
   async function rescue() {
@@ -782,7 +868,7 @@
     if (!t) return;
     const code = `${audio.error ? `E${audio.error.code}` : '停止'}・R${audio.readyState}・N${audio.networkState}`;
     if (rescued) {
-      audio.pause();
+      pause();
       toast(`「${t.title}」を再生できませんでした（${t.quality || '形式不明'}・${code}）`, null, 12000);
       return false;
     }
@@ -802,22 +888,22 @@
       return true;
     } catch {
       if (seq === loadSeq) {
-        audio.pause();
+        pause();
         toast(`「${t.title}」の保存データを読めませんでした。一度削除して、追加し直してください`, null, 12000);
       }
       return false;
     }
   }
-  function toggle() { audio.paused ? start() : audio.pause(); }
+  function toggle() { audio.paused ? start() : pause(); }
   function next() { const id = neighbour(1, true); if (id) load(id, true); }
   function prev() {
-    if (audio.currentTime > 3) { audio.currentTime = 0; return; }
+    if (audio.currentTime > 3) return seekTo(0);
     const id = neighbour(-1, true);
     if (id) load(id, true);
   }
   function stop() {
     loadSeq++;
-    audio.pause();
+    pause();
     audio.removeAttribute('src');
     audio.load();
     currentId = null;
@@ -837,33 +923,44 @@
     counted = true;
     const play = { trackId: t.id, fileName: t.fileName, title: t.title, at: Date.now() };
     plays.push(play);
-    if (tab === 'Ranking' && !opened) renderRanking();
+    if (tab === 'Ranking' && !opened) { if (document.hidden) stale = true; else renderRanking(); }
     run(['plays'], 'readwrite', (s) => s.add(play)).catch(() => {});
   }
-  audio.onseeking = () => { lastTime = audio.currentTime; };   // 早送りした分は数えない
+  audio.onseeking = () => { if (jumpedBack()) { countPlay(); finish(true); } lastTime = audio.currentTime; };   // 早送りした分は数えない
+  audio.onseeked = () => { manualSeek = false; };
 
-  audio.onplay = () => { miniIdle = false; clearTimeout(miniTimer); renderPlayer(); saveState(); };
-  audio.onpause = () => { restMini(); renderPlayer(); saveState(); };
-  audio.onplaying = () => { skipCount = 0; setMediaButtons(); };
-  audio.ontimeupdate = () => { countPlay(); renderTime(); };
+  audio.onplay = () => { miniIdle = false; clearTimeout(miniTimer); if (document.hidden) stale = true; else renderPlayer(); saveState(); };
+  audio.onpause = () => {
+    log('止まる');
+    if (want && session?.state === 'interrupted') wasInterrupted = true;
+    // 割り込みでなければ（イヤホンが抜けたなど）、自分で止めたのと同じ扱いにする
+    setTimeout(() => { if (audio.paused && !wasInterrupted) want = false; }, 1500);
+    mediaState('paused');
+    restMini();
+    if (document.hidden) stale = true; else renderPlayer();
+    saveState();
+  };
+  audio.onplaying = () => { log('鳴る'); skipCount = 0; wasInterrupted = false; mediaState('playing'); setMediaButtons(); };
+  audio.ontimeupdate = () => {
+    if (jumpedBack()) { countPlay(); finish(true); return; }
+    countPlay(); nearEnd();
+    if (!document.hidden) renderTime();
+  };
   audio.onloadedmetadata = () => {
     const t = byId(currentId);
     if (t && !t.duration && Number.isFinite(audio.duration)) { t.duration = audio.duration; putMeta(t).catch(() => {}); }
     renderTime();
   };
-  audio.onended = () => {
+  audio.onended = () => {   // 繰り返し再生が効かない環境のための控え
+    log('終わり');
     countPlay();
-    if (repeat === 'one') {
-      heard = 0; lastTime = 0; counted = false;
-      audio.currentTime = 0;
-      return start();
-    }
-    const id = neighbour(1, repeat === 'all');
-    if (id) load(id, true); else renderPlayer();
+    if (repeat === 'one' || neighbour(1, repeat === 'all') === currentId) { heard = 0; lastTime = 0; counted = false; seekTo(0); return start(); }
+    finish(false);
   };
   audio.onerror = async () => {
     if (!currentId || !audio.getAttribute('src')) return;
     const seq = loadSeq;
+    log('エラー');
     if (await rescue() !== false || seq !== loadSeq) return;
     renderPlayer();
     if (++skipCount < queue.length) { const id = neighbour(1, false); if (id) load(id, true); }
@@ -875,7 +972,7 @@
   $('shuffleBtn').onclick = () => {
     shuffle = !shuffle;
     buildQueue(order, currentId);
-    renderPlayer(); saveState(); preloadNext();
+    renderPlayer(); saveState(); preloadNext(); prepareArt();
   };
   $('repeatBtn').onclick = () => {
     repeat = { off: 'all', all: 'one', one: 'off' }[repeat];
@@ -883,11 +980,17 @@
   };
   $('seek').oninput = () => { seeking = true; renderTime(); };
   $('seek').onchange = () => {
-    if (Number.isFinite(audio.duration)) audio.currentTime = $('seek').value / 1000 * audio.duration;
+    if (Number.isFinite(audio.duration)) seekTo($('seek').value / 1000 * audio.duration);
     seeking = false; renderTime();
   };
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { if (currentId) saveState(); } else if (tab === 'Mix' || opened === 'daylist') render();   // 時間帯が変わっていたら daylist も変える
+    if (document.hidden) { if (currentId) { log('裏へ'); saveState(); } return; }
+    if (currentId) log('表へ');
+    if (stale || tab === 'Mix' || opened === 'daylist') render();   // 時間帯が変わっていたら daylist も変える
+    if (stale) { stale = false; if ($('playerSheet').open) pickScene(); }
+    renderPlayer(); renderTime();
+    resume('表で再開');
+    if (want && !audio.paused) watch();
   });
 
   // iPhoneでは再生が始まってから登録しないと「10秒送り」になることがあるため、再生のたびに呼ぶ
@@ -895,12 +998,12 @@
     if (!('mediaSession' in navigator)) return;
     const on = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch { /* 未対応 */ } };
     on('play', start);
-    on('pause', () => audio.pause());
+    on('pause', pause);
     on('previoustrack', prev);
     on('nexttrack', next);
     on('seekbackward', null);
     on('seekforward', null);
-    on('seekto', (d) => { audio.currentTime = d.seekTime; });
+    on('seekto', (d) => seekTo(d.seekTime));
   }
   setMediaButtons();
 
@@ -1528,10 +1631,11 @@
     if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       // 新しい版の準備ができたら、使っていないときに切り替えて読み込み直す
       const sw = navigator.serviceWorker, updating = !!sw.controller;
-      const busy = () => !audio.paused || picked || document.querySelector('dialog[open]') || document.querySelector('.js-add').disabled || backupBusy || $('restoreBtn').disabled;
-      sw.addEventListener('controllerchange', () => { if (updating && !busy()) location.reload(); });
+      let changed = false;
+      const busy = () => !audio.paused || want || document.hidden || picked || document.querySelector('dialog[open]') || document.querySelector('.js-add').disabled || backupBusy || $('restoreBtn').disabled;
+      sw.addEventListener('controllerchange', () => { changed = updating; if (changed && !busy()) location.reload(); });
       sw.register('sw.js').then((reg) => {
-        const use = () => { if (updating && reg.waiting && !busy()) reg.waiting.postMessage('use-new-version'); };
+        const use = () => { if (changed && !busy()) location.reload(); else if (updating && reg.waiting && !busy()) reg.waiting.postMessage('use-new-version'); };
         reg.addEventListener('updatefound', () => reg.installing?.addEventListener('statechange', () => {
           if (!updating || !reg.waiting) return;
           if (busy()) toast('新しい版があります。再生を止めると切り替わります'); else use();
